@@ -278,6 +278,10 @@ fi
 bash ./usrp-wait-free.sh "$EDGE_MGMT" du:comnetsemu 90 || print_warn "USRP still claimed -- the DU will fail to start"
 docker compose -f "$COMPOSE_FILE" up -d du_e1 
 wait_for_service "du_e1" 30
+# Busy DU threads on their own cores (isolcpus hosts, see pin-rt.sh / testbed.env).
+# Empty hot-regex: ru_thread stays on ru_thread_core, L1 threads where OAI put them.
+bash ./pin-rt.sh du_e1 nr-softmodem "${EDGE_DU_RT_CORES:-10}" "${EDGE_DU_RT_CORES:-10}" \
+    "${EDGE_DU_OTHER_CORES:-14,15}" "^$" 90 "${EDGE_DU_PIN_MAP:-Tpool0_-1=10 uhd_ctrl=11 trx_usrp_write=12}" || true
 #wait_for_service "du_e2" 30
 # The DU first does F1 Setup with the CU-CP, then opens the N310 (UHD init
 # takes 20-60 s), then starts transmitting ("rf device ready").
