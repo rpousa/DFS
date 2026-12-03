@@ -433,9 +433,27 @@ def main():
     du_nodes  = []        # (nid, node_label) for slice control
     subscribed = set()    # (node_type, cu_du_id) already subscribed
 
+    left = set()          # keys that disconnected; on return: subscribe again
+
     def poll_and_subscribe(cb_refs, handlers, du_nodes, subscribed):
-        """Subscribe to any E2 node not seen before. Safe to call repeatedly."""
-        for con in ric.conn_e2_nodes():
+        """Subscribe to any E2 node not seen before. Safe to call repeatedly.
+        A node that leaves (E2 hold of a CU-UP for checkpoint/restore, a
+        restart) comes back with a new E2 SETUP and no subscriptions: the RIC
+        dropped them. Forget it when it leaves, subscribe again when it
+        returns, and restart the C KPM xApp, which only subscribes at start."""
+        conn_now = ric.conn_e2_nodes()
+        present = set()
+        for con in conn_now:
+            present.add((xapp_functs.classify_e2node(con.id), cu_du_id_of(con.id)))
+        for key in subscribed - present:
+            print(f"[xapp] E2 node {node_label_of(*key)} left: will subscribe again when it returns", flush=True)
+            left.add(key)
+        subscribed &= present
+        if du_nodes:
+            du_nodes[:] = [(n, l) for n, l in du_nodes
+                           if any(node_label_of(*k) == l for k in present)]
+        returned = False
+        for con in conn_now:
             
             nid   = con.id
             ntype = xapp_functs.classify_e2node(nid)
@@ -443,6 +461,10 @@ def main():
             key   = (ntype, cu)
             if key in subscribed:
                 continue
+            if key in left:
+                left.discard(key)
+                returned = True
+                print(f"[xapp] E2 node {node_label_of(ntype, cu)} returned: subscribing again", flush=True)
             label  = node_label_of(ntype, cu)
             cu_lbl = f"0x{cu:x}" if cu is not None else "na"
             print(f"[xapp] E2 node {label} type={ntype}", flush=True)
@@ -472,6 +494,10 @@ def main():
                 # handlers.append(("gtp",  ric.report_gtp_sm(nid, REPORT_INTERVAL, g))) 
 
             subscribed.add(key)
+        if returned:
+            global _kpm_last_start
+            stop_kpm()
+            _kpm_last_start = 0.0        # relaunch at once (start_kpm_if_ready)
         return cb_refs, handlers, du_nodes, subscribed
     
     cb_refs, handlers, du_nodes, subscribed = poll_and_subscribe(cb_refs, handlers, du_nodes, subscribed)      # initial pass

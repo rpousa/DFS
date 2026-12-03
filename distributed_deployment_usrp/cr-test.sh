@@ -33,12 +33,16 @@ HOLD=${HOLD:-1}; rc_hold=-; rc_resume=-
 if docker exec "$CT" sh -c 'cat /proc/net/sctp/assocs 2>/dev/null' | awk 'NR>1' | grep -q .; then
   say "SCTP associations in $CT before the hold:"; docker exec "$CT" cat /proc/net/sctp/assocs | sed 's/^/    /'
 fi
+n_assoc=$(docker exec "$CT" sh -c 'cat /proc/net/sctp/assocs 2>/dev/null' | awk 'NR>1' | wc -l)
 th=$(date +%s.%N)
 if [ "$HOLD" = 1 ]; then
   say "E1 hold"
   ./cuup-ctl.sh "$CT" hold > "$OUT/hold.txt" 2>&1; rc_hold=$?
   sed 's/^/    /' "$OUT/hold.txt"
-  [ $rc_hold -ne 0 ] && say "WARNING: SCTP still open (E2? set CUUP_CO_E2_OPTS= in testbed.env): the dump will fail"
+  if [ $rc_hold -ne 0 ]; then
+    say "WARNING: SCTP still open, the dump will fail (remote 38462 = E1, 36421 = E2; image without the hold?)"
+    docker exec "$CT" cat /proc/net/sctp/assocs | awk 'NR>1 {print "    local port " $12 " -> remote port " $13}'
+  fi
 fi
 t0=$(date +%s.%N)
 say "checkpoint $CT -> $NAME"
@@ -50,7 +54,7 @@ if [ $rc_dump -eq 0 ]; then
   t2r=$(date +%s.%N)
   if [ "$HOLD" = 1 ] && [ $rc_rest -eq 0 ]; then
     say "E1 resume"
-    ./cuup-ctl.sh "$CT" resume > "$OUT/resume.txt" 2>&1; rc_resume=$?
+    EXPECT=$n_assoc ./cuup-ctl.sh "$CT" resume > "$OUT/resume.txt" 2>&1; rc_resume=$?
     sed 's/^/    /' "$OUT/resume.txt"
   fi
 else
@@ -60,7 +64,8 @@ else
   log=$(grep -o '/run/containerd/[^ ]*criu-dump.log' "$OUT/checkpoint.txt" | head -1)
   [ -n "$log" ] && sudo cp "$log" "$OUT/criu-dump.log" 2>/dev/null
   [ "$(docker inspect -f '{{.State.Running}}' "$CT")" = true ] || docker start "$CT" > "$OUT/restore.txt" 2>&1
-  [ "$HOLD" = 1 ] && [ "$rc_hold" = 0 ] && { say "E1 resume (after the failed dump)"; ./cuup-ctl.sh "$CT" resume > "$OUT/resume.txt" 2>&1; rc_resume=$?; }
+  # resume even if the hold reported leftovers (E2): E1 itself may be held
+  [ "$HOLD" = 1 ] && { say "E1 resume (after the failed dump)"; EXPECT=$n_assoc ./cuup-ctl.sh "$CT" resume > "$OUT/resume.txt" 2>&1; rc_resume=$?; }
 fi
 t2=$(date +%s.%N)
 sleep 10
