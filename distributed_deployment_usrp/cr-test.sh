@@ -28,7 +28,7 @@ touch "$OUT/.stamp"
 # CRIU's own log, if /etc/criu/runc.conf sets "log-file /var/log/criu-runc.log":
 # remember where it ends now, copy only what this checkpoint adds
 CRLOG=/var/log/criu-runc.log; crlog_off=$(sudo stat -c %s "$CRLOG" 2>/dev/null || echo 0)
-# HOLD=1 (default): close E1 first ("ci e1_hold", openair2/E1AP/e1ap.c), CRIU cannot dump SCTP
+# HOLD=1 (default): close E1 first (cuup-ctl.sh hold = SIGUSR1, openair2/E1AP/e1ap.c), CRIU cannot dump SCTP
 HOLD=${HOLD:-1}; rc_hold=-; rc_resume=-
 if docker exec "$CT" sh -c 'cat /proc/net/sctp/assocs 2>/dev/null' | awk 'NR>1' | grep -q .; then
   say "SCTP associations in $CT before the hold:"; docker exec "$CT" cat /proc/net/sctp/assocs | sed 's/^/    /'
@@ -36,12 +36,9 @@ fi
 th=$(date +%s.%N)
 if [ "$HOLD" = 1 ]; then
   say "E1 hold"
-  ./cuup-ctl.sh "$CT" ci e1_hold > "$OUT/hold.txt" 2>&1
-  grep -q "E1 held" "$OUT/hold.txt" && rc_hold=0 || rc_hold=1
+  ./cuup-ctl.sh "$CT" hold > "$OUT/hold.txt" 2>&1; rc_hold=$?
   sed 's/^/    /' "$OUT/hold.txt"
-  sleep 0.3
-  n=$(docker exec "$CT" sh -c 'cat /proc/net/sctp/assocs 2>/dev/null' | awk 'NR>1' | wc -l)
-  [ "$n" -gt 0 ] && say "WARNING: $n SCTP association(s) still open (E2? set CUUP_CO_E2_OPTS= in testbed.env)"
+  [ $rc_hold -ne 0 ] && say "WARNING: SCTP still open (E2? set CUUP_CO_E2_OPTS= in testbed.env): the dump will fail"
 fi
 t0=$(date +%s.%N)
 say "checkpoint $CT -> $NAME"
@@ -53,8 +50,7 @@ if [ $rc_dump -eq 0 ]; then
   t2r=$(date +%s.%N)
   if [ "$HOLD" = 1 ] && [ $rc_rest -eq 0 ]; then
     say "E1 resume"
-    ./cuup-ctl.sh "$CT" ci e1_resume > "$OUT/resume.txt" 2>&1
-    grep -q "resume requested" "$OUT/resume.txt" && rc_resume=0 || rc_resume=1
+    ./cuup-ctl.sh "$CT" resume > "$OUT/resume.txt" 2>&1; rc_resume=$?
     sed 's/^/    /' "$OUT/resume.txt"
   fi
 else
@@ -64,7 +60,7 @@ else
   log=$(grep -o '/run/containerd/[^ ]*criu-dump.log' "$OUT/checkpoint.txt" | head -1)
   [ -n "$log" ] && sudo cp "$log" "$OUT/criu-dump.log" 2>/dev/null
   [ "$(docker inspect -f '{{.State.Running}}' "$CT")" = true ] || docker start "$CT" > "$OUT/restore.txt" 2>&1
-  [ "$HOLD" = 1 ] && [ "$rc_hold" = 0 ] && { say "E1 resume (after the failed dump)"; ./cuup-ctl.sh "$CT" ci e1_resume > "$OUT/resume.txt" 2>&1; rc_resume=$?; }
+  [ "$HOLD" = 1 ] && [ "$rc_hold" = 0 ] && { say "E1 resume (after the failed dump)"; ./cuup-ctl.sh "$CT" resume > "$OUT/resume.txt" 2>&1; rc_resume=$?; }
 fi
 t2=$(date +%s.%N)
 sleep 10
