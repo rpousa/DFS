@@ -28,6 +28,21 @@ touch "$OUT/.stamp"
 # CRIU's own log, if /etc/criu/runc.conf sets "log-file /var/log/criu-runc.log":
 # remember where it ends now, copy only what this checkpoint adds
 CRLOG=/var/log/criu-runc.log; crlog_off=$(sudo stat -c %s "$CRLOG" 2>/dev/null || echo 0)
+# HOLD=1 (default): close E1 first ("ci e1_hold", openair2/E1AP/e1ap.c), CRIU cannot dump SCTP
+HOLD=${HOLD:-1}; rc_hold=-; rc_resume=-
+if docker exec "$CT" sh -c 'cat /proc/net/sctp/assocs 2>/dev/null' | awk 'NR>1' | grep -q .; then
+  say "SCTP associations in $CT before the hold:"; docker exec "$CT" cat /proc/net/sctp/assocs | sed 's/^/    /'
+fi
+th=$(date +%s.%N)
+if [ "$HOLD" = 1 ]; then
+  say "E1 hold"
+  ./cuup-ctl.sh "$CT" ci e1_hold > "$OUT/hold.txt" 2>&1
+  grep -q "E1 held" "$OUT/hold.txt" && rc_hold=0 || rc_hold=1
+  sed 's/^/    /' "$OUT/hold.txt"
+  sleep 0.3
+  n=$(docker exec "$CT" sh -c 'cat /proc/net/sctp/assocs 2>/dev/null' | awk 'NR>1' | wc -l)
+  [ "$n" -gt 0 ] && say "WARNING: $n SCTP association(s) still open (E2? set CUUP_CO_E2_OPTS= in testbed.env)"
+fi
 t0=$(date +%s.%N)
 say "checkpoint $CT -> $NAME"
 docker checkpoint create "$CT" "$NAME" > "$OUT/checkpoint.txt" 2>&1; rc_dump=$?
@@ -35,6 +50,13 @@ t1=$(date +%s.%N)
 if [ $rc_dump -eq 0 ]; then
   say "restore $CT from $NAME"
   docker start --checkpoint "$NAME" "$CT" > "$OUT/restore.txt" 2>&1; rc_rest=$?
+  t2r=$(date +%s.%N)
+  if [ "$HOLD" = 1 ] && [ $rc_rest -eq 0 ]; then
+    say "E1 resume"
+    ./cuup-ctl.sh "$CT" ci e1_resume > "$OUT/resume.txt" 2>&1
+    grep -q "resume requested" "$OUT/resume.txt" && rc_resume=0 || rc_resume=1
+    sed 's/^/    /' "$OUT/resume.txt"
+  fi
 else
   rc_rest=skipped
   say "checkpoint FAILED ($rc_dump): $CT left as it is (not restarted)"
@@ -42,6 +64,7 @@ else
   log=$(grep -o '/run/containerd/[^ ]*criu-dump.log' "$OUT/checkpoint.txt" | head -1)
   [ -n "$log" ] && sudo cp "$log" "$OUT/criu-dump.log" 2>/dev/null
   [ "$(docker inspect -f '{{.State.Running}}' "$CT")" = true ] || docker start "$CT" > "$OUT/restore.txt" 2>&1
+  [ "$HOLD" = 1 ] && [ "$rc_hold" = 0 ] && { say "E1 resume (after the failed dump)"; ./cuup-ctl.sh "$CT" ci e1_resume > "$OUT/resume.txt" 2>&1; rc_resume=$?; }
 fi
 t2=$(date +%s.%N)
 sleep 10
@@ -67,7 +90,9 @@ sudo find /var/lib/containerd /run/containerd /var/lib/docker -newer "$OUT/.stam
      \( -name 'dump.log' -o -name 'restore.log' -o -name 'criu-dump.log' -o -name '*.log' -path '*criu*' \) 2>/dev/null \
   | while read -r f; do sudo cp "$f" "$OUT/$(echo "$f" | tr / _)"; done
 sudo chown -R "$(id -u):$(id -g)" "$OUT" 2>/dev/null
-docker logs --since 60s "$CT" > "$OUT/cuup_after.txt" 2>&1
+# the CU-UP's stdout is tee'd to logs/<ct>/<ct>_stdout.log (compose); docker logs as fallback
+if [ -f "logs/$CT/${CT}_stdout.log" ]; then tail -n 300 "logs/$CT/${CT}_stdout.log" > "$OUT/cuup_after.txt"
+else docker logs --since 60s "$CT" > "$OUT/cuup_after.txt" 2>&1; fi
 
 # Gap: largest time between consecutive replies, lost count
 gap=$(awk -F'[][]' '/bytes from/ {t=$2; if (p) {d=t-p; if (d>m) m=d}; p=t} END {printf "%.3f", m}' "$OUT/ping.txt")
@@ -79,8 +104,9 @@ maxseq=$(grep -o "icmp_seq=[0-9]*" "$OUT/ping.txt" | cut -d= -f2 | sort -n | tai
 dt() { awk -v a="$1" -v b="$2" 'BEGIN {printf "%.2f", b - a}'; }
 {
   echo "container      $CT"
+  echo "e1 hold rc     $rc_hold  ($(dt "$th" "$t0") s)   resume rc $rc_resume"
   echo "checkpoint rc  $rc_dump  ($(dt "$t0" "$t1") s)"
-  echo "restore rc     $rc_rest  ($(dt "$t1" "$t2") s)"
+  echo "restore rc     $rc_rest  ($(dt "$t1" "${t2r:-$t2}") s)"
   echo "longest gap    $gap s   between replies (sent ${sent:-?}, replies $recv, lost $(( ${sent:-$recv} - recv )), highest replied icmp_seq ${maxseq:-0})"
   echo "since last reply ${tail_dead} s  at the end of the test (> ~1 s means traffic never came back)"
   echo "criu errors:"; grep -hiE "error|fail|unsupported|can't|sctp" "$OUT"/*criu* "$OUT/checkpoint.txt" 2>/dev/null | head -15 | sed 's/^/  /'
@@ -88,6 +114,7 @@ dt() { awk -v a="$1" -v b="$2" 'BEGIN {printf "%.2f", b - a}'; }
   for f in criu-dump.log criu-runc.log; do
     [ -s "$OUT/$f" ] && { echo "$f (errors):"; grep -E "Error|error|Unsupported|unsupported|Can't" "$OUT/$f" | head -15 | sed 's/^/  /'; }
   done
-  echo "cuup log (last 60 s):";  grep -iE "E1|SCTP|setup|assoc" "$OUT/cuup_after.txt" | tail -8 | sed 's/^/  /'
+  [ -d "$OUT" ] && sudo du -sh /var/lib/docker/containers/$(docker inspect -f '{{.Id}}' "$CT")/checkpoints/$NAME 2>/dev/null | awk '{print "checkpoint size " $1}'
+  echo "cuup log (E1 lines, last 300 lines):";  grep -iE "E1|SCTP|setup|assoc|hold|resume|keeping" "$OUT/cuup_after.txt" | tail -8 | sed 's/^/  /'
 } | tee "$OUT/summary.txt"
 say "all files in $OUT ; CU-CP side: docker logs --since 2m cucp | grep -iE 'CU-UP|E1|rebound|gone'  (on the core)"

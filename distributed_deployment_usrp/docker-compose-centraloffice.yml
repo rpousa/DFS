@@ -241,8 +241,7 @@ services:
         --log_config.util_log_level info
         --log_config.itti_log_level info
         --log_config.sctp_log_level info
-        --e2_agent.near_ric_ip_addr 192.168.1.210
-        --e2_agent.sm_dir /usr/local/lib/flexric/
+        ${CUUP_CO_E2_OPTS---e2_agent.near_ric_ip_addr 192.168.1.210 --e2_agent.sm_dir /usr/local/lib/flexric/}
         --telnetsrv --telnetsrv.shrmod ci,rrc
         --gNBs.[0].gNB_ID 0xe00
         --gNBs.[0].gNB_CU_UP_ID 0xe01
