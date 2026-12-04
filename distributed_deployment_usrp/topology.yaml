@@ -10,8 +10,8 @@ hosts:
   centraloffice:
     lan_ip: 192.168.1.219
     udp_endpoints:
-      - { name: cuup_co_f1u,    container_ip: 192.168.61.140, container_port: 2153, host_port: 2153 }
-      - { name: cuup_co_n3,     container_ip: 192.168.61.140, container_port: 2152, host_port: 2154 }
+      - { name: cuup_co_f1u,    container_ip: 192.168.64.140, container_port: 2153, host_port: 2153 }
+      - { name: cuup_co_n3,     container_ip: 192.168.64.140, container_port: 2152, host_port: 2154 }
       - { name: upf_co_n3,      container_ip: 192.168.61.144, container_port: 2152, host_port: 2152 }
       - { name: upf_co_pfcp,    container_ip: 192.168.61.144, container_port: 8805, host_port: 8805 }
       - { name: du_co_f1u,      container_ip: 192.168.61.141, container_port: 2152, host_port: 2162 }

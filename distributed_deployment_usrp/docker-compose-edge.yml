@@ -355,7 +355,117 @@ services:
   # ue_0 moved to the centraloffice (docker-compose-centraloffice.yml), on its own USRP.
 
 
+  # ==========================================
+  # Migration target for cuup_co (CU-UP 0xe01) from the centraloffice:
+  # cuup-mig-edge.sh starts the holder and creates (does not start) cuup_co;
+  # cr-migrate.sh on the centraloffice restores the checkpointed process here.
+  # Same image, mounts, address (192.168.64.140 on cuup_net) as on the
+  # centraloffice; profile "migrate" keeps them out of a normal deploy.
+  # ==========================================
+  # Network holder for cuup_co (like a Kubernetes pod's pause container): it
+  # owns cuup_co's addresses, DNS name and published ports, and cuup_co joins
+  # its network namespace. A checkpointed cuup_co is then restored into this
+  # existing namespace: Docker 29 cannot restore a container that has its own
+  # network ("bind-mount /proc/0/ns/net ... no such file or directory"), and the
+  # address stays put while the CU-UP process is frozen or moved.
+  cuup_co_net:
+    profiles: ["migrate"]
+    image: cuup:comnetsemu
+    container_name: cuup_co_net
+    hostname: cuup_co
+    entrypoint: [""]
+    command: ["sleep", "infinity"]
+    # the image's healthcheck looks for the CU-UP process, which runs in cuup_co
+    healthcheck:
+      disable: true
+    # cuup_net: a subnet of its own (same on the edge), so that every peer reaches
+    # the CU-UP through host routing/NAT and the hosts can redirect it when the
+    # CU-UP process is migrated (cuup-mig-net.sh, cr-migrate.sh)
+    networks:
+      cuup_net:
+        ipv4_address: 192.168.64.140
+        priority: 900
+        interface_name: eth0
+        aliases:
+          - cuup_co
+      # f1u_net:
+      #   ipv4_address: 192.168.74.140
+      #   priority: 800
+      #   interface_name: eth1
+    ports:
+      - "192.168.1.221:2173:2153/udp"       # GTP-U F1-U of the migrated cuup_co (via the CO redirect)
+      - "192.168.1.221:2174:2152/udp"       # GTP-U N3 of the migrated cuup_co (via the CO redirect)
+
+  cuup_co:
+    profiles: ["migrate"]
+    image: cuup:comnetsemu
+    container_name: cuup_co
+    # network, address and ports: see cuup_co_net
+    network_mode: "service:cuup_co_net"
+    depends_on:
+      - cuup_co_net
+    cap_add:
+      - SYS_NICE
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - ./configs/cuup_co/gnb-cuup-co.sa.f1.conf:/opt/oai-gnb/etc/gnb.conf
+      - ./logs/cuup_co:/opt/oai-gnb/logs
+    environment:
+      USE_ADDITIONAL_OPTIONS: >-
+        -E --sa
+        --log_config.global_log_options level,nocolor,time
+        --log_config.global_log_level info
+        --log_config.e1ap_log_level info
+        --log_config.f1u_log_level info
+        --log_config.gtpu_log_level info
+        --log_config.asn1_log_level info
+        --log_config.gnb_app_log_level info
+        --log_config.util_log_level info
+        --log_config.itti_log_level info
+        --log_config.sctp_log_level info
+        ${CUUP_CO_E2_OPTS---e2_agent.near_ric_ip_addr 192.168.1.210 --e2_agent.sm_dir /usr/local/lib/flexric/}
+        --telnetsrv --telnetsrv.shrmod ci,rrc
+        --gNBs.[0].gNB_ID 0xe00
+        --gNBs.[0].gNB_CU_UP_ID 0xe01
+        --gNBs.[0].E1_INTERFACE.[0].type up
+        --gNBs.[0].E1_INTERFACE.[0].ipv4_cucp 192.168.1.210
+        --gNBs.[0].E1_INTERFACE.[0].ipv4_cuup 192.168.64.140
+        --gNBs.[0].tr_s_preference f1
+        --gNBs.[0].local_s_portd 2153
+        --gNBs.[0].local_s_address 192.168.64.140
+        --gNBs.[0].remote_s_address 0.0.0.0
+        --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NG_AMF 192.168.64.140/26
+        --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NGU 192.168.64.140/26
+      #  --gNBs.[0].NETWORK_INTERFACES.GNB_PORT_FOR_NGU 2155
+    # cpuset: "10-13"
+    # cpus: 4.0
+    # cpu_shares: 4096
+    # oom_score_adj: -600
+    # ulimits:
+    #   rtprio: 99
+    #   memlock: -1
+    #   nofile: 1048576
+    # sysctls:
+    #   - net.core.rmem_max=33554432
+    #   - net.core.wmem_max=33554432 
+    command: >
+      sh -c "sleep 1 &&
+             /tini -sv -- /opt/oai-gnb/bin/entrypoint.sh /opt/oai-gnb/bin/nr-cuup -O /opt/oai-gnb/etc/gnb.conf 2>&1 |
+             stdbuf -oL tee /opt/oai-gnb/logs/cuup_co_stdout.log"
+
 networks:
+  # cuup_co migrated from the centraloffice (same subnet as there)
+  cuup_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.64.128/26
+          gateway: 192.168.64.129
+    driver_opts:
+      com.docker.network.bridge.name: br-cuup
+
   core_net:
     driver: bridge
     ipam:

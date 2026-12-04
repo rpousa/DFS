@@ -197,6 +197,10 @@ if [ -f topology.yaml ] && [ -f fix-udp-routing.sh ]; then
 else
     print_warn "topology.yaml or fix-udp-routing.sh missing — skipping UDP fix"
 fi
+# cuup_co sits on its own subnet (cuup_net, for cross-host migration): let it
+# talk to UPF_co across bridges, and drop any leftover migration redirect
+bash ./cuup-mig-net.sh prep co
+bash ./cuup-mig-net.sh clear
 echo ""
 
 

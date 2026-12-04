@@ -219,9 +219,12 @@ services:
     # the image's healthcheck looks for the CU-UP process, which runs in cuup_co
     healthcheck:
       disable: true
+    # cuup_net: a subnet of its own (same on the edge), so that every peer reaches
+    # the CU-UP through host routing/NAT and the hosts can redirect it when the
+    # CU-UP process is migrated (cuup-mig-net.sh, cr-migrate.sh)
     networks:
-      core_net:
-        ipv4_address: 192.168.61.140
+      cuup_net:
+        ipv4_address: 192.168.64.140
         priority: 900
         interface_name: eth0
         aliases:
@@ -268,13 +271,13 @@ services:
         --gNBs.[0].gNB_CU_UP_ID 0xe01
         --gNBs.[0].E1_INTERFACE.[0].type up
         --gNBs.[0].E1_INTERFACE.[0].ipv4_cucp 192.168.1.210
-        --gNBs.[0].E1_INTERFACE.[0].ipv4_cuup 192.168.61.140
+        --gNBs.[0].E1_INTERFACE.[0].ipv4_cuup 192.168.64.140
         --gNBs.[0].tr_s_preference f1
         --gNBs.[0].local_s_portd 2153
-        --gNBs.[0].local_s_address 192.168.61.140
+        --gNBs.[0].local_s_address 192.168.64.140
         --gNBs.[0].remote_s_address 0.0.0.0
-        --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NG_AMF 192.168.61.140/26
-        --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NGU 192.168.61.140/26
+        --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NG_AMF 192.168.64.140/26
+        --gNBs.[0].NETWORK_INTERFACES.GNB_IPV4_ADDRESS_FOR_NGU 192.168.64.140/26
       #  --gNBs.[0].NETWORK_INTERFACES.GNB_PORT_FOR_NGU 2155
     # cpuset: "10-13"
     # cpus: 4.0
@@ -360,6 +363,17 @@ networks:
           gateway: 192.168.61.129
     driver_opts:
       com.docker.network.bridge.name: br-core
+
+  # cuup_co only (cuup_co_net holder): the same subnet exists on the edge for
+  # cross-host checkpoint/restore of the CU-UP (cr-migrate.sh)
+  cuup_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.64.128/26
+          gateway: 192.168.64.129
+    driver_opts:
+      com.docker.network.bridge.name: br-cuup
 
   ext_net:
     driver: bridge
