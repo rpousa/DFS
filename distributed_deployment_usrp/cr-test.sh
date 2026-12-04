@@ -40,6 +40,7 @@ ping_stats() {  # sets gap recv sent lost tail_dead maxseq from $OUT/ping.txt an
   sent=$(grep -oE "^[0-9]+ packets transmitted" "$OUT/ping.txt" | cut -d' ' -f1)
   lost=$(( ${sent:-$recv} - recv ))
   lastok=$(awk -F'[][]' '/bytes from/ {t=$2} END {print t}' "$OUT/ping.txt")
+  [ -z "$lastok" ] && { lastok=$t_end; echo "  !! no ping replies at all: ue_0 down or $IFACE missing? see $OUT/ping.txt" >&2; }
   tail_dead=$(awk -v a="${lastok:-0}" -v b="$t_end" 'BEGIN {printf "%.2f", b - a}')
   maxseq=$(grep -o "icmp_seq=[0-9]*" "$OUT/ping.txt" | cut -d= -f2 | sort -n | tail -1)
 }
@@ -79,6 +80,12 @@ PY
   done
   t1=$(date +%s.%N)
   say "reloc-ctl run: ${rs:-none}"
+  case "$rs" in
+    *" True") ;;
+    *) # never fired (no DU KPM report for the UE?) or failed: do not leave a trigger armed
+       say "relocation did not complete: stopping the armed trigger (POST /stop)"
+       curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE:8095/stop" > "$OUT/reloc_stop.json" ;;
+  esac
   sleep 10
   stop_ping; ping_stats
   python3 - "$OUT/reloc_status.json" "$last_id" > "$OUT/reloc_run.txt" <<'PY'
