@@ -50,7 +50,17 @@ docker checkpoint create "$CT" "$NAME" > "$OUT/checkpoint.txt" 2>&1; rc_dump=$?
 t1=$(date +%s.%N)
 if [ $rc_dump -eq 0 ]; then
   say "restore $CT from $NAME"
-  docker start --checkpoint "$NAME" "$CT" > "$OUT/restore.txt" 2>&1; rc_rest=$?
+  # Docker 29 / containerd 2.3 sometimes refuse a restore right after the dump
+  # ("failed to upload checkpoint to containerd: ... already exists", moby #42900):
+  # retry, the second attempt goes through
+  for try in 1 2 3; do
+    docker start --checkpoint "$NAME" "$CT" > "$OUT/restore.txt" 2>&1; rc_rest=$?
+    [ $rc_rest -eq 0 ] && break
+    grep -q "already exists" "$OUT/restore.txt" || break
+    say "restore attempt $try: containerd 'already exists' race, retrying"
+    cat "$OUT/restore.txt" >> "$OUT/restore_retries.txt"; sleep 0.2
+  done
+  [ -s "$OUT/restore_retries.txt" ] && echo "retries: $(grep -c . "$OUT/restore_retries.txt")" >> "$OUT/restore.txt"
   t2r=$(date +%s.%N)
   if [ "$HOLD" = 1 ] && [ $rc_rest -eq 0 ]; then
     say "E1 resume"
@@ -110,7 +120,7 @@ dt() { awk -v a="$1" -v b="$2" 'BEGIN {printf "%.2f", b - a}'; }
   echo "restore rc     $rc_rest  ($(dt "$t1" "${t2r:-$t2}") s)"
   echo "longest gap    $gap s   between replies (sent ${sent:-?}, replies $recv, lost $(( ${sent:-$recv} - recv )), highest replied icmp_seq ${maxseq:-0})"
   echo "since last reply ${tail_dead} s  at the end of the test (> ~1 s means traffic never came back)"
-  echo "criu errors:"; grep -hiE "error|fail|unsupported|can't|sctp" "$OUT"/*criu* "$OUT/checkpoint.txt" 2>/dev/null | head -15 | sed 's/^/  /'
+  echo "criu errors:"; grep -hiE "error|fail|unsupported|can't|sctp" "$OUT"/*criu* "$OUT/checkpoint.txt" "$OUT/restore.txt" 2>/dev/null | head -15 | sed 's/^/  /'
   echo "after:"; sed 's/^/  /' "$OUT/state_after.txt"
   for f in criu-dump.log criu-runc.log; do
     [ -s "$OUT/$f" ] && { echo "$f (errors):"; grep -E "Error|error|Unsupported|unsupported|Can't" "$OUT/$f" | head -15 | sed 's/^/  /'; }

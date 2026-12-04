@@ -204,18 +204,25 @@ services:
   # Serves: DU_co (local) + DU_e1 (edge, cross-machine)
   # ==========================================
 
-  cuup_co:
+  # Network holder for cuup_co (like a Kubernetes pod's pause container): it
+  # owns cuup_co's addresses, DNS name and published ports, and cuup_co joins
+  # its network namespace. A checkpointed cuup_co is then restored into this
+  # existing namespace: Docker 29 cannot restore a container that has its own
+  # network ("bind-mount /proc/0/ns/net ... no such file or directory"), and the
+  # address stays put while the CU-UP process is frozen or moved.
+  cuup_co_net:
     image: cuup:comnetsemu
-    container_name: cuup_co
+    container_name: cuup_co_net
     hostname: cuup_co
-    cap_add:
-      - SYS_NICE
-      - NET_ADMIN
+    entrypoint: [""]
+    command: ["sleep", "infinity"]
     networks:
       core_net:
         ipv4_address: 192.168.61.140
         priority: 900
         interface_name: eth0
+        aliases:
+          - cuup_co
       # f1u_net:
       #   ipv4_address: 192.168.74.140
       #   priority: 800
@@ -223,6 +230,17 @@ services:
     ports:
       - "192.168.1.219:2153:2153/udp"       # GTP-U F1-U (inbound from DU_co local + DU_e1 cross-machine)
       - "192.168.1.219:2154:2152/udp"       # GTP-U N3 (towards UPF_co)
+
+  cuup_co:
+    image: cuup:comnetsemu
+    container_name: cuup_co
+    # network, address and ports: see cuup_co_net
+    network_mode: "service:cuup_co_net"
+    depends_on:
+      - cuup_co_net
+    cap_add:
+      - SYS_NICE
+      - NET_ADMIN
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
