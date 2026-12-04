@@ -54,7 +54,18 @@ stop_ping() {   # SIGINT inside ue_0 so ping prints its statistics
 if [ "$MODE" = reloc ]; then
   # ---- E1 CU-UP relocation through reloc-ctl, same ping measurement ----
   st=$(curl -s -m 3 "http://$CORE:8095/status")
-  cur=$(echo "$st" | grep -o '"cuup": [0-9]*' | head -1 | grep -o '[0-9]*$')
+  # current CU-UP: the target of the newest completed relocation if that is newer
+  # than reloc-ctl's "serving" (which needs DL volume in the CU-UP KPM and stays
+  # put with ping-only traffic: DRB.PdcpSduVolumeDL rounds to 0)
+  cur=$(echo "$st" | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+sv = (d.get("serving") or [{}])[0]
+best = (sv.get("since") or 0, sv.get("cuup"))
+for r in d.get("runs") or []:
+    if r.get("complete") and r.get("to_cuup") and r["complete"] > best[0]:
+        best = (r["complete"], r["to_cuup"])
+print(best[1] or "")' 2>/dev/null)
   TARGET=${TARGET:-$([ "$cur" = 3585 ] && echo 3586 || echo 3585)}
   # the CU-CP UE id changes with every attach: take the served UE from reloc-ctl
   RELOC_UE=${RELOC_UE:-$(echo "$st" | python3 -c 'import sys,json; s=json.load(sys.stdin).get("serving") or []; print(s[0]["ue"] if s else 1)' 2>/dev/null || echo 1)}
@@ -62,11 +73,11 @@ if [ "$MODE" = reloc ]; then
   say "relocate UE $RELOC_UE: CU-UP $cur -> $TARGET (reloc-ctl /now)"
   t0=$(date +%s.%N)
   curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE:8095/now?ue=$RELOC_UE&target=$TARGET" > "$OUT/reloc_now.json"
-  # wait (max 60 s) until the trigger fires (first DU KPM report for the UE),
-  # then 2 s for the procedure itself; reloc-ctl may never mark it complete
-  # (that needs its CU-CP log agent), so "fired" is enough to go on
+  # wait (max 180 s) until reloc-ctl has the CU-CP "complete" event: the trigger
+  # fires on a DU KPM report and the CONTROL to the CU-CP can take another 20 s+,
+  # so the ping must keep running until the move has really happened
   rs=""
-  for i in $(seq 300); do
+  for i in $(seq 900); do
     curl -s -m 2 "http://$CORE:8095/status" > "$OUT/reloc_status.json"
     rs=$(python3 - "$OUT/reloc_status.json" "$last_id" <<'PY'
 import json, sys
@@ -79,14 +90,13 @@ PY
 )
     case "$rs" in
       *" True"|*" failed "*|*" timeout "*|*" stopped "*|*"given up"*) break ;;
-      *" fired "*|*" acked "*|*" switched "*) sleep 2; break ;;
     esac
     sleep 0.2
   done
   t1=$(date +%s.%N)
   say "reloc-ctl run: ${rs:-none}"
   case "$rs" in
-    *" True"|*" fired "*|*" acked "*|*" switched "*) ;;
+    *" True") ;;
     *) # never fired (no DU KPM report for the UE?) or failed: do not leave a trigger armed
        say "relocation did not complete: stopping the armed trigger (POST /stop)"
        curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE:8095/stop" > "$OUT/reloc_stop.json" ;;
@@ -103,13 +113,13 @@ r = max(new, key=lambda r: r["id"])
 d = lambda a, b: f"{(r[b] - r[a]):.3f} s" if r.get(a) and r.get(b) else "-"
 print(f"run {r['id']}  state {r['state']}  CU-UP {r.get('from_cuup')} -> {r.get('to_cuup')}")
 print(f"procedure_ms {r.get('procedure_ms')}  forwarding {r.get('forwarding')}  fwd_sdus {r.get('fwd_sdus')}  held_sdus {r.get('held_sdus')}")
-print(f"started->fired {d('started','fired')}  fired->acked {d('fired','acked')}")
+print(f"started->fired {d('started','fired')}  fired->acked {d('fired','acked')}  started->complete {d('started','complete')}")
 PY
   proc=$(grep -o "procedure_ms [0-9.]*" "$OUT/reloc_run.txt" | awk '{print $2}')
   {
     echo "mode           reloc (reloc-ctl /now)"
     sed 's/^/  /' "$OUT/reloc_run.txt"
-    echo "wait for run   $(dt "$t0" "$t1") s  (POST /now until complete, incl. trigger wait for a DU KPM report)"
+    echo "wait for run   $(dt "$t0" "$t1") s  (POST /now until the CU-CP reported complete; the ping ran 10 s past that)"
     echo "longest gap    $gap s   between replies (sent ${sent:-?}, replies $recv, lost $lost, highest replied icmp_seq ${maxseq:-0})"
     echo "since last reply ${tail_dead} s  at the end of the test (> ~1 s means traffic never came back)"
   } | tee "$OUT/summary.txt"
