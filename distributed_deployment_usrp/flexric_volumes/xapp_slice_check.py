@@ -156,6 +156,13 @@ G_PDCP      = Gauge("ran_pdcp_bearer","PDCP per-bearer",["e2_node","rnti","rbid"
 G_GTP       = Gauge("ran_gtp_bearer", "GTP-U per-UE",   ["e2_node","rnti","qfi","field"])
 
 SNAP_LOCK = threading.Lock()
+# Last indication per node label, any SM, set before the "no stats" early
+# return so that an idle node still counts as alive. A node whose indications
+# stop (E2 hold of a CU-UP for checkpoint/restore: the agent drops its
+# subscriptions and comes back with a new E2 SETUP, maybe faster than the 5 s
+# node poll notices) is subscribed again.
+LAST_IND = {}
+STALE_S = 10.0
 MAC_SNAP, RLC_SNAP, PDCP_SNAP, GTP_SNAP = {}, {}, {}, {}
 
 _shutdown = False
@@ -255,6 +262,7 @@ class MACCb(ric.mac_cb):
     def __init__(self, nl, nt, cu):
         ric.mac_cb.__init__(self); self.nl, self.nt, self.cu = nl, nt, cu
     def handle(self, ind):
+        LAST_IND[self.nl] = time.time()
         if len(ind.ue_stats) == 0: return
         now = time.time()
         with SNAP_LOCK:
@@ -274,6 +282,7 @@ class PDCPCb(ric.pdcp_cb):
     def __init__(self, nl, nt, cu):
         ric.pdcp_cb.__init__(self); self.nl, self.nt, self.cu = nl, nt, cu
     def handle(self, ind):
+        LAST_IND[self.nl] = time.time()
         if len(ind.rb_stats) == 0: return
         now = time.time()
         with SNAP_LOCK:
@@ -304,6 +313,7 @@ class RLCCb(ric.rlc_cb):
     def __init__(self, nl, nt, cu):
         ric.rlc_cb.__init__(self); self.nl, self.nt, self.cu = nl, nt, cu
     def handle(self, ind):
+        LAST_IND[self.nl] = time.time()
         if len(ind.rb_stats) == 0: return
         now = time.time()
         with SNAP_LOCK:
@@ -323,6 +333,7 @@ class SliceCb(ric.slice_cb):
         ric.slice_cb.__init__(self)
         self.node_label = node_label
     def handle(self, ind):
+        LAST_IND[self.node_label] = time.time()
         st = ind.ue_slice_stats
         n = st.len_ue_slice
         if n <= 0:
@@ -449,6 +460,15 @@ def main():
             print(f"[xapp] E2 node {node_label_of(*key)} left: will subscribe again when it returns", flush=True)
             left.add(key)
         subscribed &= present
+        now = time.time()
+        for key in list(subscribed):
+            lbl = node_label_of(*key)
+            t = LAST_IND.get(lbl)
+            if t is not None and now - t > STALE_S:
+                print(f"[xapp] E2 node {lbl}: no indication for {now - t:.0f} s (subscriptions lost?): subscribing again", flush=True)
+                LAST_IND.pop(lbl, None)
+                subscribed.discard(key)
+                left.add(key)
         if du_nodes:
             du_nodes[:] = [(n, l) for n, l in du_nodes
                            if any(node_label_of(*k) == l for k in present)]
