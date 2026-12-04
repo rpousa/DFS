@@ -81,29 +81,14 @@ fix_udp_routing() {
     # ── Preliminary check: detect & repair Windows CRLF line endings ──────────
     # topology.yaml is often edited on Windows; stray \r in the last TSV field
     # ($hport) breaks `nft add rule ... : "$hport"` with "unexpected junk".
+    # topology.yaml is kept with CRLF in git. Never convert it in place (that
+    # leaves the checkout modified and blocks the next git pull): parse a
+    # CR-stripped copy instead.
     if grep -q $'\r' "$topo"; then
-        _u_warn "CRLF line endings detected in $topo (edited on Windows?)"
-        if command -v dos2unix >/dev/null 2>&1; then
-            _u_info "  → running: dos2unix $topo"
-            if sudo dos2unix "$topo" >/dev/null 2>&1 || dos2unix "$topo" >/dev/null 2>&1; then
-                _u_info "  ✓ converted $topo to Unix line endings"
-            else
-                _u_err "  ✗ dos2unix failed on $topo"; return 1
-            fi
-        else
-            _u_warn "  dos2unix not installed — falling back to: sed -i 's/\\r\$//'"
-            if sed -i 's/\r$//' "$topo"; then
-                _u_info "  ✓ stripped CR from $topo via sed"
-            else
-                _u_err "  ✗ sed fallback failed; install dos2unix: sudo apt install -y dos2unix"
-                return 1
-            fi
-        fi
-        # Re-verify
-        if grep -q $'\r' "$topo"; then
-            _u_err "CRLF still present in $topo after conversion — aborting"
-            return 1
-        fi
+        local topo_lf; topo_lf=$(mktemp /tmp/topology.XXXXXX.yaml)
+        tr -d '\r' < "$topo" > "$topo_lf"
+        _u_detail "CRLF in $topo: using a stripped copy ($topo_lf), the file is left as it is"
+        topo=$topo_lf
     else
         _u_detail "✓ $topo has Unix line endings"
     fi
