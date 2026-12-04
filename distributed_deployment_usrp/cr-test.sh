@@ -62,9 +62,11 @@ if [ "$MODE" = reloc ]; then
   say "relocate UE $RELOC_UE: CU-UP $cur -> $TARGET (reloc-ctl /now)"
   t0=$(date +%s.%N)
   curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE:8095/now?ue=$RELOC_UE&target=$TARGET" > "$OUT/reloc_now.json"
-  # wait (max 20 s) for the new run to reach complete/switched or fail
+  # wait (max 60 s) until the trigger fires (first DU KPM report for the UE),
+  # then 2 s for the procedure itself; reloc-ctl may never mark it complete
+  # (that needs its CU-CP log agent), so "fired" is enough to go on
   rs=""
-  for i in $(seq 100); do
+  for i in $(seq 300); do
     curl -s -m 2 "http://$CORE:8095/status" > "$OUT/reloc_status.json"
     rs=$(python3 - "$OUT/reloc_status.json" "$last_id" <<'PY'
 import json, sys
@@ -75,13 +77,16 @@ if new:
     print(r["id"], r["state"], r.get("complete") is not None)
 PY
 )
-    case "$rs" in *" True"|*" failed "*|*" timeout "*|*" stopped "*|*"given up"*) break ;; esac
+    case "$rs" in
+      *" True"|*" failed "*|*" timeout "*|*" stopped "*|*"given up"*) break ;;
+      *" fired "*|*" acked "*|*" switched "*) sleep 2; break ;;
+    esac
     sleep 0.2
   done
   t1=$(date +%s.%N)
   say "reloc-ctl run: ${rs:-none}"
   case "$rs" in
-    *" True") ;;
+    *" True"|*" fired "*|*" acked "*|*" switched "*) ;;
     *) # never fired (no DU KPM report for the UE?) or failed: do not leave a trigger armed
        say "relocation did not complete: stopping the armed trigger (POST /stop)"
        curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE:8095/stop" > "$OUT/reloc_stop.json" ;;
