@@ -65,6 +65,15 @@ case "${1:-}" in
       while read -r fam tab ch h; do
         sudo nft delete rule "$fam" "$tab" "$ch" handle "$h" && say "removed drop for $ip in $fam $tab $ch (handle $h)"
       done
+      # ... and in iptables-legacy (the edge's Docker uses it: no "ip raw"/"ip
+      # filter" in nft there, the drop sits in the legacy raw table)
+      for ipt in iptables iptables-legacy iptables-nft; do
+        command -v $ipt >/dev/null || continue
+        sudo $ipt -t raw -S PREROUTING 2>/dev/null | grep -E -- "-d $ip/32 " | grep -- "-j DROP" |
+        while read -r rule; do
+          sudo $ipt -t raw ${rule/-A /-D } && say "removed drop for $ip ($ipt raw: ${rule#-A PREROUTING })"
+        done
+      done
     done
     sudo sysctl -qw net.ipv4.ip_forward=1
     say "prep done: cuup_net forwarding allowed; $CIP $peers reachable across bridges" ;;
@@ -87,7 +96,8 @@ case "${1:-}" in
     say "redirect removed: cuup_co traffic stays on this host" ;;
   show)
     sudo nft list chain ip nat PREROUTING 2>/dev/null | grep -E "CUUPMIG|UDPFIX_cuup_co" ;
-    echo "drops for $CIP anywhere in the ruleset:"; sudo nft list ruleset 2>/dev/null | grep -E "ip daddr $CIP([^0-9/]|$)" | grep drop ;
+    echo "drops for $CIP anywhere in the ruleset:"; sudo nft list ruleset 2>/dev/null | grep -E "ip daddr $CIP([^0-9/]|$)" | grep drop
+    for ipt in iptables iptables-legacy iptables-nft; do command -v $ipt >/dev/null && sudo $ipt -t raw -S PREROUTING 2>/dev/null | grep -- "-d $CIP/32" | sed "s/^/  $ipt raw: /"; done ;
     sudo nft list chain ip nat POSTROUTING 2>/dev/null | grep CUUPMIG ;
     sudo iptables -S DOCKER-USER 2>/dev/null | grep -E "192.168.64|$MIG_F1U_HP" ;;
   *) sed -n 2,20p "$0"; exit 1 ;;
