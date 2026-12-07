@@ -172,6 +172,20 @@ fix_udp_routing() {
     done <<< "$rows"
 
     _u_info "✓ installed $installed remote rule-set(s); skipped $skipped_local local"
+
+    # NAT is decided on a flow's first packet and remembered (conntrack) while
+    # packets keep coming: a GTP-U flow that started before these rules (old
+    # topology, rules re-installed) would never be translated. Drop such flows.
+    if command -v conntrack >/dev/null 2>&1; then
+        local n=0
+        while IFS=$'\t' read -r owner lan name cip cport hport; do
+            [ -z "$owner" ] || [ "$owner" = "$my_role" ] && continue
+            sudo conntrack -D -p udp --orig-dst "$cip" --orig-port-dst "${cport%$'\r'}" >/dev/null 2>&1 && n=$((n+1))
+        done <<< "$rows"
+        _u_info "✓ dropped existing UDP flows to remote endpoints ($n endpoint(s) had some)"
+    else
+        _u_warn "conntrack not installed (sudo apt install conntrack): flows that started before these rules keep their old path"
+    fi
     echo ""
     return 0
 }

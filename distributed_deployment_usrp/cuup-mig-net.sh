@@ -53,11 +53,17 @@ case "${1:-}" in
       edge) peers="192.168.81.154 192.168.81.151" ;;    # UPF_e, DU_e1
       *)    echo "usage: $0 prep co|edge"; exit 1 ;;
     esac
+    # Docker's drop may live in "ip raw" (iptables-nft backend) or in its own
+    # nftables table (e.g. "ip docker-bridges", nftables backend): search the
+    # whole ruleset for "... ip daddr <ip> ... drop" and delete it where it is
     for ip in $CIP $peers; do
-      for i in $(seq 10); do
-        h=$(sudo nft -a list chain ip raw PREROUTING 2>/dev/null | grep "ip daddr $ip " | grep drop | grep -oP 'handle \K\d+' | head -1)
-        [ -z "$h" ] && break
-        sudo nft delete rule ip raw PREROUTING handle "$h" && say "removed raw drop for $ip (handle $h)"
+      sudo nft -a list ruleset 2>/dev/null | awk -v ip="$ip" '
+        /^table /          { fam=$2; tab=$3 }
+        /^[[:space:]]*chain / { ch=$2 }
+        $0 ~ ("ip daddr " ip "([^0-9/]|$)") && / drop/ {
+          for (i=1;i<=NF;i++) if ($i=="handle") print fam, tab, ch, $(i+1) }' |
+      while read -r fam tab ch h; do
+        sudo nft delete rule "$fam" "$tab" "$ch" handle "$h" && say "removed drop for $ip in $fam $tab $ch (handle $h)"
       done
     done
     sudo sysctl -qw net.ipv4.ip_forward=1
@@ -81,6 +87,7 @@ case "${1:-}" in
     say "redirect removed: cuup_co traffic stays on this host" ;;
   show)
     sudo nft list chain ip nat PREROUTING 2>/dev/null | grep -E "CUUPMIG|UDPFIX_cuup_co" ;
+    echo "drops for $CIP anywhere in the ruleset:"; sudo nft list ruleset 2>/dev/null | grep -E "ip daddr $CIP([^0-9/]|$)" | grep drop ;
     sudo nft list chain ip nat POSTROUTING 2>/dev/null | grep CUUPMIG ;
     sudo iptables -S DOCKER-USER 2>/dev/null | grep -E "192.168.64|$MIG_F1U_HP" ;;
   *) sed -n 2,20p "$0"; exit 1 ;;
