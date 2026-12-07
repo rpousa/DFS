@@ -7,8 +7,11 @@
 #   to-edge (default)  hold E1/E2 -> checkpoint here -> copy to the edge ->
 #                      redirect this host's cuup_co ports to the edge ->
 #                      restore on the edge -> resume E1/E2 there
-#   back               the same from the edge to here (needs "sudo -n tar" on
-#                      the edge to read the root-owned checkpoint, see below)
+#   back               the same from the edge to here
+# Checkpoints stay where Docker keeps them (/var/lib/docker/containers/<id>/
+# checkpoints/<name>): Docker 29 refuses "docker start --checkpoint-dir". They
+# and the CU-UP's open log file are root-owned, so both hosts move them with
+# sudo tar ("sudo -n tar" on the edge, see the setup below).
 #
 # One-time setup:
 #   both hosts  criu + Docker "experimental": true (as for cr-test.sh), and
@@ -16,7 +19,7 @@
 #   here        ssh-copy-id gedge@192.168.1.221        (key login to the edge)
 #               docker save cuup:comnetsemu | ssh gedge@192.168.1.221 docker load
 #   edge        ./cuup-mig-edge.sh prep                (holder + created cuup_co)
-#   for "back"  on the edge: echo "gedge ALL=(root) NOPASSWD: /usr/bin/tar" | sudo tee /etc/sudoers.d/crmig
+#   edge        echo "gedge ALL=(root) NOPASSWD: /usr/bin/tar" | sudo tee /etc/sudoers.d/crmig
 #
 # Env: EDGE_SSH (gedge@192.168.1.221), EDGE_IP, EDGE_DFS (path of this folder
 # on the edge, relative to its home), IFACE/TGT for the ping (eMBB, ext_dn_co).
@@ -26,7 +29,7 @@ DIR=${1:-to-edge}
 EDGE_SSH=${EDGE_SSH:-gedge@192.168.1.221}; EDGE_IP=${EDGE_IP:-192.168.1.221}
 EDGE_DFS=${EDGE_DFS:-Desktop/EWOC/DFS/distributed_deployment_usrp}
 IFACE=${IFACE:-oaitun_ue1}; TGT=${TGT:-192.168.72.135}; CORE=${CORE_IP:-192.168.1.210}
-CT=cuup_co; CPD=/var/tmp/crmig
+CT=cuup_co; DROOT=/var/lib/docker/containers
 NAME=mig$(date +%H%M%S); OUT=results/mig_${NAME}; mkdir -p "$OUT"
 CSV=results/runs.csv
 [ -f "$CSV" ] || echo "name,mode,from,to,step1_s,step2_s,step3_s,gap_s,sent,lost,extra" > "$CSV"
@@ -38,7 +41,8 @@ now() { date +%s.%N; }
 # ---- checks ----
 sudo -v || exit 1
 E true 2>/dev/null || { say "no key login to $EDGE_SSH: ssh-copy-id $EDGE_SSH"; exit 1; }
-EHOME=$(E 'echo $HOME'); EDFS="$EHOME/$EDGE_DFS"; EMIG="$EHOME/crmig"
+EHOME=$(E 'echo $HOME'); EDFS="$EHOME/$EDGE_DFS"
+E "sudo -n tar --version" >/dev/null 2>&1 || { say "the edge needs passwordless 'sudo tar' (checkpoints and the log are root-owned): see the header"; exit 1; }
 E "test -x $EDFS/cuup-ctl.sh" || { say "no $EDFS/cuup-ctl.sh on the edge (git pull there, or set EDGE_DFS)"; exit 1; }
 img_here=$(docker image inspect -f '{{.Id}}' cuup:comnetsemu); img_edge=$(E "docker image inspect -f '{{.Id}}' cuup:comnetsemu" 2>/dev/null)
 [ "$img_here" = "$img_edge" ] || { say "cuup:comnetsemu differs on the edge: docker save cuup:comnetsemu | ssh $EDGE_SSH docker load"; exit 1; }
@@ -51,10 +55,12 @@ if [ "$DIR" = to-edge ]; then
 else
   [ "$st_edge" = running ] || { say "$CT is not running on the edge ($st_edge)"; exit 1; }
   [ "$st_here" = exited ] || [ "$st_here" = created ] || { say "$CT here is '$st_here'"; exit 1; }
-  E "sudo -n tar --version" >/dev/null 2>&1 || { say "the edge needs passwordless 'sudo tar' to read its checkpoint (see the header)"; exit 1; }
   SRC=edge; DST=here
 fi
 on() { if [ "$1" = here ]; then shift; bash -c "$*"; else shift; E "cd $EDFS && $*"; fi; }
+ID_HERE=$(docker inspect -f '{{.Id}}' $CT); ID_EDGE=$(E "docker inspect -f '{{.Id}}' $CT")
+[ -n "$ID_HERE" ] && [ -n "$ID_EDGE" ] || { say "cannot find the $CT container ids (here '$ID_HERE', edge '$ID_EDGE')"; exit 1; }
+CDIR_HERE=$DROOT/$ID_HERE; CDIR_EDGE=$DROOT/$ID_EDGE
 n_assoc=$(on $SRC "docker exec $CT sh -c 'cat /proc/net/sctp/assocs 2>/dev/null' | awk 'NR>1' | wc -l")
 say "moving $CT $SRC -> $DST ($n_assoc SCTP associations), checkpoint $NAME"
 
@@ -67,21 +73,19 @@ th=$(now)
 on $SRC "./cuup-ctl.sh $CT hold" > "$OUT/hold.txt" 2>&1; rc_hold=$?
 t0=$(now)
 if [ $SRC = here ]; then
-  sudo mkdir -p $CPD
-  docker checkpoint create --checkpoint-dir=$CPD $CT $NAME > "$OUT/checkpoint.txt" 2>&1; rc_dump=$?
+  docker checkpoint create $CT $NAME > "$OUT/checkpoint.txt" 2>&1; rc_dump=$?
 else
-  E "docker checkpoint create --checkpoint-dir=$EMIG $CT $NAME" > "$OUT/checkpoint.txt" 2>&1; rc_dump=$?
+  E "docker checkpoint create $CT $NAME" > "$OUT/checkpoint.txt" 2>&1; rc_dump=$?
 fi
 t1=$(now)
 rc_copy=- rc_rest=- rc_resume=- rc_redir=-
 if [ $rc_dump -eq 0 ]; then
   if [ $SRC = here ]; then
-    sudo tar -C $CPD -cf - $NAME | E "mkdir -p $EMIG && tar -C $EMIG -xf -"; rc_copy=$?
-    E "cat > $EDFS/logs/$CT/${CT}_stdout.log" < logs/$CT/${CT}_stdout.log || rc_copy=1
+    sudo tar -C $CDIR_HERE -cf - checkpoints/$NAME | E "sudo -n tar -C $CDIR_EDGE -xf -"; rc_copy=$?
+    sudo tar -C logs/$CT -cf - ${CT}_stdout.log | E "sudo -n tar -C $EDFS/logs/$CT -xf -" || rc_copy=1
   else
-    sudo mkdir -p $CPD
-    E "sudo -n tar -C $EMIG -cf - $NAME" | sudo tar -C $CPD -xf -; rc_copy=$?
-    E "cat $EDFS/logs/$CT/${CT}_stdout.log" | sudo tee logs/$CT/${CT}_stdout.log >/dev/null || rc_copy=1
+    E "sudo -n tar -C $CDIR_EDGE -cf - checkpoints/$NAME" | sudo tar -C $CDIR_HERE -xf -; rc_copy=$?
+    E "sudo -n tar -C $EDFS/logs/$CT -cf - ${CT}_stdout.log" | sudo tar -C logs/$CT -xf - || rc_copy=1
   fi
   t2=$(now)
   if [ $DST = edge ]; then bash ./cuup-mig-net.sh redirect "$EDGE_IP" > "$OUT/redirect.txt" 2>&1; rc_redir=$?
@@ -90,9 +94,9 @@ if [ $rc_dump -eq 0 ]; then
   # restore; containerd sometimes refuses right after a dump ("already exists"): retry
   for try in 1 2 3; do
     if [ $DST = edge ]; then
-      E "docker start --checkpoint-dir=$EMIG --checkpoint=$NAME $CT" > "$OUT/restore.txt" 2>&1; rc_rest=$?
+      E "docker start --checkpoint=$NAME $CT" > "$OUT/restore.txt" 2>&1; rc_rest=$?
     else
-      docker start --checkpoint-dir=$CPD --checkpoint=$NAME $CT > "$OUT/restore.txt" 2>&1; rc_rest=$?
+      docker start --checkpoint=$NAME $CT > "$OUT/restore.txt" 2>&1; rc_rest=$?
     fi
     [ $rc_rest -eq 0 ] && break
     grep -q "already exists" "$OUT/restore.txt" || break
@@ -104,9 +108,9 @@ if [ $rc_dump -eq 0 ]; then
   else
     say "restore on $DST FAILED: rolling back (restore on $SRC, undo the redirect)"
     if [ $SRC = here ]; then bash ./cuup-mig-net.sh clear >> "$OUT/redirect.txt" 2>&1
-      docker start --checkpoint-dir=$CPD --checkpoint=$NAME $CT >> "$OUT/rollback.txt" 2>&1
+      docker start --checkpoint=$NAME $CT >> "$OUT/rollback.txt" 2>&1
     else bash ./cuup-mig-net.sh redirect "$EDGE_IP" >> "$OUT/redirect.txt" 2>&1
-      E "docker start --checkpoint-dir=$EMIG --checkpoint=$NAME $CT" >> "$OUT/rollback.txt" 2>&1; fi
+      E "docker start --checkpoint=$NAME $CT" >> "$OUT/rollback.txt" 2>&1; fi
     on $SRC "EXPECT=$n_assoc ./cuup-ctl.sh $CT resume" >> "$OUT/rollback.txt" 2>&1
   fi
 else
@@ -122,7 +126,7 @@ gap=$(awk -F'[][]' '/bytes from/ {t=$2; if (p) {d=t-p; if (d>m) m=d}; p=t} END {
 recv=$(grep -c "bytes from" "$OUT/ping.txt"); sent=$(grep -oE "^[0-9]+ packets transmitted" "$OUT/ping.txt" | cut -d' ' -f1)
 lost=$(( ${sent:-$recv} - recv ))
 lastok=$(awk -F'[][]' '/bytes from/ {t=$2} END {print t}' "$OUT/ping.txt"); lastok=${lastok:-$t_end}
-size=$( [ $SRC = here ] && sudo du -sm $CPD/$NAME | cut -f1 || E "du -sm $EMIG/$NAME" | cut -f1 )
+size=$( [ $SRC = here ] && sudo du -sm $CDIR_HERE/checkpoints/$NAME | cut -f1 || sudo du -sm $CDIR_HERE/checkpoints/$NAME 2>/dev/null | cut -f1 )
 {
   echo "move           $CT  $SRC -> $DST   ($NAME)"
   echo "hold           rc $rc_hold   $(dt $th $t0) s"
