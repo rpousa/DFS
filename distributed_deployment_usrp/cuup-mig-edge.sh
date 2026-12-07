@@ -13,9 +13,10 @@ cd "$(dirname "$0")"
 [ -f ./testbed.env ] && { set -a; . ./testbed.env; set +a; }
 DC="docker compose -f docker-compose-edge.yml --profile migrate"
 say() { echo "[cuup-mig-edge] $*"; }
-need() {
-  command -v criu >/dev/null || { say "criu missing: sudo add-apt-repository -y ppa:criu/ppa && sudo apt install -y criu"; exit 1; }
-  [ "$(docker info -f '{{.ExperimentalBuild}}')" = true ] || { say "Docker experimental off: add \"experimental\": true to /etc/docker/daemon.json and restart docker"; exit 1; }
+need() {   # warn only: the network part of prep is needed for normal traffic too
+  command -v criu >/dev/null || say "WARNING: criu missing (no restore possible here): sudo add-apt-repository -y ppa:criu/ppa && sudo apt install -y criu"
+  [ "$(docker info -f '{{.ExperimentalBuild}}')" = true ] || say "WARNING: Docker experimental off (no restore possible here): add \"experimental\": true to /etc/docker/daemon.json and restart docker"
+  command -v conntrack >/dev/null || say "WARNING: conntrack missing: sudo apt install conntrack"
 }
 case "${1:-prep}" in
   prep)

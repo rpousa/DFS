@@ -345,6 +345,17 @@ echo ""
 verify_f1u_routes edge
 echo ""
 
+# Stage 6.7/7: target for a cuup_co migration from the centraloffice. Starts the
+# holder cuup_co_net (192.168.64.140 on cuup_net), creates cuup_co (not started),
+# removes Docker's direct-access drops for 64.140, UPF_e and DU_e1 (Docker adds
+# them again whenever those containers start, so this runs after all of them)
+# and re-applies the UDP DNAT incl. br-cuup. Skip with MIG_TARGET=0.
+if [ "${MIG_TARGET:-1}" = 1 ] && [ -x ./cuup-mig-edge.sh ]; then
+    print_stage "Stage 6.7/7: cuup_co migration target (cuup-mig-edge.sh prep)"
+    bash ./cuup-mig-edge.sh prep || print_warn "cuup-mig-edge.sh prep failed: the DU's F1-U to cuup_co may be dropped on this host"
+    echo ""
+fi
+
 # Stages 7-8 (UE sessions, slice stress) moved to deploy-ue.sh on the centraloffice.
 
 # ==========================================
