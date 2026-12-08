@@ -51,6 +51,7 @@ deploy() {
   local pull=0 fresh=0 nr=""
   for a in "$@"; do case $a in --pull) pull=1 ;; --fresh) fresh=1 ;; --no-reboot) nr=--no-reboot ;; esac; done
   need_access
+  stop_collectors                 # host processes survive a redeploy: never deploy next to a leftover sampler
   local ts; ts=$(date +%Y%m%d_%H%M%S)
   if [ $pull = 1 ]; then
     say "git pull on all hosts"; git pull -q; R "$CO" "git pull -q"; R "$EDGE" "git pull -q"
