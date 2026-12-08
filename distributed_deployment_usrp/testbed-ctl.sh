@@ -12,6 +12,7 @@
 #        every run is measured on all three hosts and collected on the
 #        CENTRALOFFICE in results/campaign_<date>/ (campaign.csv, one folder per run)
 #   run MODE      one measured run: reloc | cr | mig | back
+#   diag          why the UE has no traffic (ue_0, tunnels, cuup_co, logs)
 #   stop          kill leftover samplers, captures and extra pings (after a Ctrl-C)
 #
 # Each run collects:
@@ -85,9 +86,23 @@ status() {
   say "core:  $(docker ps -q | wc -l) containers, cucp $(docker inspect -f '{{.State.Status}}' cucp 2>/dev/null)"
   say "co:    $(R "$CO" 'docker ps -q | wc -l') containers, ue_0 $(R "$CO" "docker inspect -f '{{.State.Status}}' ue_0" 2>/dev/null)"
   say "edge:  $(R "$EDGE" 'docker ps -q | wc -l') containers, du_e1 $(R "$EDGE" "docker inspect -f '{{.State.Status}}' du_e1" 2>/dev/null)"
-  say "cuup_co runs on: $(where_cuup)"
+  say "cuup_co: co $(R "$CO" "docker inspect -f '{{.State.Status}}' cuup_co" 2>/dev/null || echo -), edge $(R "$EDGE" "docker inspect -f '{{.State.Status}}' cuup_co" 2>/dev/null || echo -)  -> runs on $(where_cuup)"
   say "slices: $(slice_pings)"
+  local left; left=$(R "$CO" "pgrep -fc '[m]etrics-sampler.sh /tmp/tb'; docker exec ue_0 pgrep -fc 'ping -D -i 0.01'" 2>/dev/null | awk '{n+=$1} END {print n+0}')
+  [ "${left:-0}" -gt 0 ] 2>/dev/null && say "leftover samplers/pings on the centraloffice: $left (./testbed-ctl.sh stop)"
   say "reloc-ctl: $(curl -s -m 3 http://$CORE_IP:8095/status | grep -o '"cuup": [0-9]*' | head -1)"
+}
+
+diag() {          # why has the UE no traffic? one screen of facts
+  say "diagnosis"
+  R "$CO" 'echo "  ue_0:      $(docker inspect -f "{{.State.Status}} since {{.State.StartedAt}}" ue_0 2>&1)"
+     echo "  tun:       $(docker exec ue_0 sh -c "ip -br a | grep oaitun" 2>&1 | tr -s " " | paste -sd"|")"
+     echo "  cuup_co:   $(docker inspect -f "{{.State.Status}} since {{.State.StartedAt}}" cuup_co 2>&1), checkpoints: $(sudo -n ls /var/lib/docker/containers/$(docker inspect -f "{{.Id}}" cuup_co 2>/dev/null)/checkpoints 2>/dev/null | paste -sd" ")"
+     p=$(docker inspect -f "{{.State.Pid}}" cuup_co 2>/dev/null); [ -n "$p" ] && [ "$p" != 0 ] && echo "  cuup_co SCTP associations: $(sudo -n cat /proc/$p/net/sctp/assocs 2>/dev/null | tail -n +2 | wc -l) (2 = E1+E2, 0 = held)"
+     echo "  ue_0 log:"; docker logs --tail 400 ue_0 2>&1 | grep -iE "RLF|radio link|out.of.sync|re-?establish|RRCSetup|Detach|deregist" | tail -5 | sed "s/^/    /"
+     echo "  cuup_co log:"; docker logs --tail 200 cuup_co 2>&1 | grep -iE "E1|hold|error|assert" | tail -4 | sed "s/^/    /"' 2>&1
+  say "  du_e1 (edge): $(R "$EDGE" "docker inspect -f '{{.State.Status}} since {{.State.StartedAt}}' du_e1" 2>&1)"
+  say "  CU-CP: $(docker logs --tail 300 cucp 2>&1 | grep -iE "CU-UP .* gone|rebound|Accepting new CU-UP|UE .* release|RLF" | tail -3 | paste -sd'|')"
 }
 
 offset() {        # remote clock - core clock, seconds (ssh round trip midpoint)
@@ -100,6 +115,16 @@ stop_collectors() {   # samplers, captures and the extra pings/iperf on every ho
   R "$CO" "sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tb'; docker exec ue_0 pkill -INT -f 'ping -D -i 0.01'; docker exec ue_0 pkill -INT iperf3; true" 2>/dev/null
   R "$EDGE" "sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tb'; true" 2>/dev/null
   sleep 1
+}
+
+EXP_PID_FILE=""
+on_int() {
+  trap '' INT
+  if [ -n "$EXP_PID_FILE" ]; then
+    say "interrupted: the experiment keeps running on the centraloffice until it is done (it must not stop between checkpoint and restore); waiting"
+    R "$CO" "while kill -0 \$(cat $EXP_PID_FILE) 2>/dev/null; do sleep 1; done; tail -3 ${EXP_PID_FILE%/*}/experiment.log"
+  fi
+  say "stopping the collectors"; stop_collectors; exit 130
 }
 
 CAMP=""; IDX=0; LOAD=""; SETTLE=20
@@ -117,14 +142,14 @@ run_one() {
     reloc|cr|mig) [ "$where" = co ]   || { say "skip $m: cuup_co runs on '$where', needs co"; return 1; } ;;
     back)         [ "$where" = edge ] || { say "skip $m: cuup_co runs on '$where', needs edge"; return 1; } ;;
   esac
-  R "$CO" "docker exec ue_0 ping -c 2 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null" || { say "skip $m: UE eMBB has no traffic"; return 1; }
+  R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null" || { say "skip $m: UE eMBB has no traffic"; diag; return 1; }
   [ -z "$CAMP" ] && CAMP=campaign_$(date +%Y%m%d_%H%M%S) && R "$CO" "mkdir -p results/$CAMP"
   IDX=$((IDX+1)); local RUN="results/$CAMP/$(printf %02d $IDX)_$m" tag="tb$(date +%H%M%S)"
   R "$CO" "mkdir -p $RUN/samplers $RUN/core"
   local oco oed; oco=$(offset "$CO"); oed=$(offset "$EDGE")
   say "run $IDX: $m   (offsets co ${oco}s edge ${oed}s)"
 
-  trap 'say "interrupted: stopping the collectors"; stop_collectors; exit 130' INT TERM
+  trap on_int INT TERM
   # samplers on the three hosts, capture of the core's SCTP in the CU-CP and FlexRIC namespaces
   sudo -n bash -c "nohup bash $HERE/metrics-sampler.sh /tmp/$tag.core.csv 0.1 cuup_co >/dev/null 2>&1 </dev/null & echo \$! > /tmp/$tag.core.pid"
   for h in co edge; do
@@ -144,14 +169,18 @@ run_one() {
   fi
   sleep 4                                     # baseline power before the event
   local t0; t0=$(date +%s)
-  R "$CO" "$cmd" 2>&1 | tee "$LOGS/$tag.exp.log" | sed -u 's/^/    /' 
+  # the experiment runs detached on the centraloffice: a Ctrl-C or a dropped ssh here
+  # must never stop it between checkpoint and restore; we only follow its log
+  R "$CO" "nohup setsid -w bash -c '$cmd' > $RUN/experiment.log 2>&1 </dev/null & echo \$! > $RUN/experiment.pid"
+  EXP_PID_FILE=$RUN/experiment.pid
+  R "$CO" "tail -n +1 -f --pid=\$(cat $RUN/experiment.pid) $RUN/experiment.log" 2>&1 | tee "$LOGS/$tag.exp.log" | sed -u 's/^/    /'
+  EXP_PID_FILE=
   local exp; exp=$(grep -oE 'results/(cr|mig)_[A-Za-z0-9]+' "$LOGS/$tag.exp.log" | tail -1)
   sleep 2
 
   # stop and collect
   stop_collectors; trap - INT TERM
   [ -n "$exp" ] && R "$CO" "mv $exp $RUN/exp"
-  R "$CO" "cat > $RUN/experiment.log" < "$LOGS/$tag.exp.log"
   R "$CO" "cat > $RUN/samplers/core.csv" < /tmp/$tag.core.csv
   R "$CO" "cat /tmp/$tag.co.csv > $RUN/samplers/co.csv"
   $SSH "$EDGE" "cat /tmp/$tag.edge.csv" | R "$CO" "cat > $RUN/samplers/edge.csv"
@@ -167,6 +196,8 @@ run_one() {
 }
 
 report() {
+  [ -n "$CAMP" ] || return 0
+  R "$CO" "test -s results/$CAMP/campaign.csv" || { say "no finished run in results/$CAMP"; return 0; }
   R "$CO" "python3 - results/$CAMP/campaign.csv" <<'PY'
 import csv, sys, statistics as st
 rows = list(csv.DictReader(open(sys.argv[1])))
@@ -185,7 +216,7 @@ PY
 }
 
 campaign() {
-  local n=3 seq="reloc reloc cr mig back"
+  local n=3 seq="reloc reloc cr mig back" skips=0
   while [ $# -gt 0 ]; do case $1 in
     -n) n=$2; shift ;; -s) seq=$2; shift ;; --load) LOAD=$2; shift ;; --settle) SETTLE=$2; shift ;; esac; shift; done
   need_access
@@ -194,7 +225,11 @@ campaign() {
     | R "$CO" "cat > results/$CAMP/campaign.json"
   say "campaign $CAMP: $n x [$seq]${LOAD:+, load $LOAD}  -> centraloffice:$TB_DFS/results/$CAMP"
   for r in $(seq 1 "$n"); do
-    for m in $seq; do run_one "$m"; sleep "$SETTLE"; done
+    for m in $seq; do
+      if run_one "$m"; then skips=0; else skips=$((skips+1)); fi
+      [ $skips -ge 2 ] && { say "two runs in a row could not start: campaign stopped"; break 2; }
+      sleep "$SETTLE"
+    done
   done
   say "summary (mean ± sd per mode):"; report
 }
@@ -205,6 +240,7 @@ case "${1:-}" in
   status) status ;;
   campaign) shift; campaign "$@" ;;
   stop) stop_collectors; say "collectors stopped on all hosts" ;;
-  run) shift; need_access; run_one "${1:?mode: reloc|cr|mig|back}"; report ;;
+  run) shift; need_access; run_one "${1:?mode: reloc|cr|mig|back}" && report ;;
+  diag) diag ;;
   *) sed -n 2,30p "$0"; exit 1 ;;
 esac
