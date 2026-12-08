@@ -103,6 +103,7 @@ PY
   esac
   sleep 10
   stop_ping; ping_stats
+  echo "mode=reloc t0=$t0 t1=$t1 t_end=$t_end" > "$OUT/times.env"   # for analyze-run.py
   python3 - "$OUT/reloc_status.json" "$last_id" > "$OUT/reloc_run.txt" <<'PY'
 import json, sys
 runs = json.load(open(sys.argv[1])).get("runs") or []
@@ -207,6 +208,7 @@ if [ -f "logs/$CT/${CT}_stdout.log" ]; then tail -n 300 "logs/$CT/${CT}_stdout.l
 else docker logs --since 60s "$CT" > "$OUT/cuup_after.txt" 2>&1; fi
 
 ping_stats
+echo "mode=cr th=$th t0=$t0 t1=$t1 t_rest=${t2r:-$t2} t_end=$t_end" > "$OUT/times.env"   # for analyze-run.py
 {
   echo "container      $CT"
   echo "e1 hold rc     $rc_hold  ($(dt "$th" "$t0") s)   resume rc $rc_resume"

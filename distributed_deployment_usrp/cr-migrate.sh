@@ -122,6 +122,7 @@ sleep 10
 
 # ---- results ----
 t_end=$(now); docker exec ue_0 pkill -INT -f "ping -D -i 0.01" 2>/dev/null; wait $PING 2>/dev/null
+echo "mode=mig-$DIR th=$th t0=$t0 t1=$t1 t2=$t2 t3=$t3 t_rest=$t4 t5=$t5 t_end=$t_end" > "$OUT/times.env"   # for analyze-run.py
 gap=$(awk -F'[][]' '/bytes from/ {t=$2; if (p) {d=t-p; if (d>m) m=d}; p=t} END {printf "%.3f", m}' "$OUT/ping.txt")
 recv=$(grep -c "bytes from" "$OUT/ping.txt"); sent=$(grep -oE "^[0-9]+ packets transmitted" "$OUT/ping.txt" | cut -d' ' -f1)
 lost=$(( ${sent:-$recv} - recv ))
