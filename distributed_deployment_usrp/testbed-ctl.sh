@@ -4,7 +4,8 @@
 #   deploy [--pull] [--fresh] [--no-reboot]
 #        core -> centraloffice -> edge -> UE, each host's deploy script over ssh,
 #        non-interactive (prompts answered "no"); --fresh tears every stack down
-#        first, --pull does git pull on all three hosts, --no-reboot keeps the N310s
+#        first, --pull does git pull on all three hosts, --no-reboot keeps the N310s;
+#        if the UE does not get its 3 slices it is recreated up to UE_RETRIES=2 times
 #   down          stop the stacks on edge, centraloffice and core
 #   status        containers, where cuup_co runs, one ping per slice, reloc-ctl
 #   campaign [-n REPS] [-s "SEQUENCE"] [--load RATE] [--settle S]
@@ -69,6 +70,13 @@ deploy() {
   step edge R "$EDGE" "./deploy-edge.sh $nr </dev/null" || { say "stopped"; return 1; }
   say "4/4 UE"
   step ue R "$CO" "./deploy-ue.sh $nr </dev/null"
+  # a first attach that fails on the radio is common: show why, then recreate the UE (up to UE_RETRIES times)
+  local i
+  for i in $(seq 1 "${UE_RETRIES:-2}"); do
+    slice_pings | grep -q FAIL || break
+    say "UE not up (try $i of ${UE_RETRIES:-2}): $(slice_pings)"; diag_radio
+    step ue_retry$i R "$CO" "./deploy-ue.sh --restart </dev/null"
+  done
   status
 }
 
@@ -106,13 +114,20 @@ status() {
 diag() {          # why has the UE no traffic? one screen of facts
   say "diagnosis"
   R "$CO" 'echo "  ue_0:      $(docker inspect -f "{{.State.Status}} since {{.State.StartedAt}}" ue_0 2>&1)"
-     echo "  tun:       $(docker exec ue_0 sh -c "ip -br a | grep oaitun" 2>&1 | tr -s " " | paste -sd"|")"
+     echo "  tun:       $(docker exec ue_0 sh -c "ip -br a | grep oaitun" 2>/dev/null | tr -s " " | paste -sd"|")"
      echo "  cuup_co:   $(docker inspect -f "{{.State.Status}} since {{.State.StartedAt}}" cuup_co 2>&1), checkpoints: $(sudo -n ls /var/lib/docker/containers/$(docker inspect -f "{{.Id}}" cuup_co 2>/dev/null)/checkpoints 2>/dev/null | paste -sd" ")"
      p=$(docker inspect -f "{{.State.Pid}}" cuup_co 2>/dev/null); [ -n "$p" ] && [ "$p" != 0 ] && echo "  cuup_co SCTP associations: $(sudo -n cat /proc/$p/net/sctp/assocs 2>/dev/null | tail -n +2 | wc -l) (2 = E1+E2, 0 = held)"
      echo "  ue_0 log:"; docker logs --tail 400 ue_0 2>&1 | grep -iE "RLF|radio link|out.of.sync|re-?establish|RRCSetup|Detach|deregist" | tail -5 | sed "s/^/    /"
      echo "  cuup_co log:"; docker logs --tail 200 cuup_co 2>&1 | grep -iE "E1|hold|error|assert" | tail -4 | sed "s/^/    /"' 2>&1
   say "  du_e1 (edge): $(R "$EDGE" "docker inspect -f '{{.State.Status}} since {{.State.StartedAt}}' du_e1" 2>&1)"
   say "  CU-CP: $(docker logs --tail 300 cucp 2>&1 | grep -iE "CU-UP .* gone|rebound|Accepting new CU-UP|UE .* release|RLF" | tail -3 | paste -sd'|')"
+  diag_radio
+}
+diag_radio() {    # radio side: DU and UE falling behind their N310 (U = underflow, L = late), UL failures
+  R "$EDGE" 'echo "  du_e1: U/L markers in the last 5 min: $(docker logs --since 5m du_e1 2>&1 | grep -oE "[UL]{4,}" | tr -d "\n" | wc -c)"
+     docker logs -t --since 30m du_e1 2>&1 | grep -E "UL Failure|out-of-sync|release after|Remove NR rnti" | tail -3 | cut -c1-140 | sed "s/^/    /"' 2>&1
+  R "$CO" 'echo "  ue_0:  U/L markers in the last 5 min: $(docker logs --since 5m ue_0 2>&1 | grep -oE "[UL]{4,}" | tr -d "\n" | wc -c)"
+     docker logs -t --since 30m ue_0 2>&1 | grep -E "T300|RRCSetup|detach|Write queue|Assert|sync" | tail -3 | cut -c1-140 | sed "s/^/    /"' 2>&1
 }
 
 offset() {        # remote clock - core clock, seconds (ssh round trip midpoint)
@@ -152,7 +167,7 @@ run_one() {
     reloc|cr|mig) [ "$where" = co ]   || { say "skip $m: cuup_co runs on '$where', needs co"; return 1; } ;;
     back)         [ "$where" = edge ] || { say "skip $m: cuup_co runs on '$where', needs edge"; return 1; } ;;
   esac
-  R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null" || { say "skip $m: UE eMBB has no traffic"; diag; return 1; }
+  R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null 2>&1" || { say "skip $m: UE eMBB has no traffic"; diag; return 1; }
   [ -z "$CAMP" ] && CAMP=campaign_$(date +%Y%m%d_%H%M%S) && R "$CO" "mkdir -p results/$CAMP"
   IDX=$((IDX+1)); local RUN="results/$CAMP/$(printf %02d $IDX)_$m" tag="tb$(date +%H%M%S)"
   R "$CO" "mkdir -p $RUN/samplers $RUN/core"
