@@ -528,6 +528,7 @@ fix_sctp_routing() {
     if command -v ncat &> /dev/null; then
         _print_info "Testing SCTP port reachability (from host):"
         echo "$sctp_mappings" | while read -r svc hip hport cport; do
+            [ -z "$svc" ] && continue   # no published SCTP ports: nothing to test
             if timeout 2 ncat --sctp "${hip}" "${hport}" < /dev/null 2>/dev/null; then
                 _print_detail "✓ ${hip}:${hport}/sctp ($svc) — REACHABLE"
             else
@@ -580,6 +581,7 @@ verify_sctp_routing() {
     if command -v ncat &> /dev/null; then
         _print_info "=== SCTP Connectivity Test ==="
         echo "$sctp_mappings" | while read -r svc hip hport cport; do
+            [ -z "$svc" ] && continue   # no published SCTP ports: nothing to test
             if timeout 2 ncat --sctp "${hip}" "${hport}" < /dev/null 2>/dev/null; then
                 _print_info "  ✓ ${hip}:${hport}/sctp ($svc) — REACHABLE"
             else

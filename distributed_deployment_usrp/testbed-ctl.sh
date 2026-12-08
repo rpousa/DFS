@@ -12,6 +12,7 @@
 #        every run is measured on all three hosts and collected on the
 #        CENTRALOFFICE in results/campaign_<date>/ (campaign.csv, one folder per run)
 #   run MODE      one measured run: reloc | cr | mig | back
+#   stop          kill leftover samplers, captures and extra pings (after a Ctrl-C)
 #
 # Each run collects:
 #   pings      eMBB (cr-test/cr-migrate) + URLLC and mIoT, 100/s each: gap, loss, RTT
@@ -27,9 +28,12 @@ cd "$(dirname "$0")"; HERE=$PWD
 . ./testbed-hosts.env
 CO="$CO_USER@$CO_IP"; EDGE="$EDGE_USER@$EDGE_IP"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5"
-R() { local h=$1; shift; $SSH "$h" "cd $TB_DFS && $*"; }
+# "cd ... ||" and not "cd ... &&": with "&&" a trailing & would background the cd too
+R() { local h=$1; shift; $SSH "$h" "cd $TB_DFS || exit 1; $*"; }
 say() { echo "[testbed] $*"; }
-LOGS=$HERE/logs/testbed; mkdir -p "$LOGS"
+[ "$(id -u)" = 0 ] && { echo "[testbed] run it as your user, not with sudo (the keys and sudo -n are set up for the user)"; exit 1; }
+LOGS=$HERE/logs/testbed; mkdir -p "$LOGS" 2>/dev/null
+[ -w "$LOGS" ] || sudo -n chown -R "$(id -un):$(id -gn)" "$LOGS" 2>/dev/null
 
 need_access() {
   local bad=0
@@ -91,6 +95,13 @@ offset() {        # remote clock - core clock, seconds (ssh round trip midpoint)
   awk -v a="$a" -v r="$r" -v b="$b" 'BEGIN {printf "%.4f", r - (a + b) / 2}'
 }
 
+stop_collectors() {   # samplers, captures and the extra pings/iperf on every host
+  sudo -n pkill -f "[m]etrics-sampler.sh /tmp/tb" 2>/dev/null; sudo -n pkill -f "[t]cpdump .*-w /tmp/tb" 2>/dev/null
+  R "$CO" "sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tb'; docker exec ue_0 pkill -INT -f 'ping -D -i 0.01'; docker exec ue_0 pkill -INT iperf3; true" 2>/dev/null
+  R "$EDGE" "sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tb'; true" 2>/dev/null
+  sleep 1
+}
+
 CAMP=""; IDX=0; LOAD=""; SETTLE=20
 run_one() {
   local m=$1 cmd dur where
@@ -113,6 +124,7 @@ run_one() {
   local oco oed; oco=$(offset "$CO"); oed=$(offset "$EDGE")
   say "run $IDX: $m   (offsets co ${oco}s edge ${oed}s)"
 
+  trap 'say "interrupted: stopping the collectors"; stop_collectors; exit 130' INT TERM
   # samplers on the three hosts, capture of the core's SCTP in the CU-CP and FlexRIC namespaces
   sudo -n bash -c "nohup bash $HERE/metrics-sampler.sh /tmp/$tag.core.csv 0.1 cuup_co >/dev/null 2>&1 </dev/null & echo \$! > /tmp/$tag.core.pid"
   for h in co edge; do
@@ -132,16 +144,12 @@ run_one() {
   fi
   sleep 4                                     # baseline power before the event
   local t0; t0=$(date +%s)
-  R "$CO" "$cmd" 2>&1 | tee "$LOGS/$tag.exp.log" | grep --line-buffered -E "^(move|hold|checkpoint|copy|redirect|restore|resume|longest gap|  run|  procedure)" 
+  R "$CO" "$cmd" 2>&1 | tee "$LOGS/$tag.exp.log" | sed -u 's/^/    /' 
   local exp; exp=$(grep -oE 'results/(cr|mig)_[A-Za-z0-9]+' "$LOGS/$tag.exp.log" | tail -1)
   sleep 2
 
   # stop and collect
-  sudo -n kill $(cat /tmp/$tag.core.pid) 2>/dev/null
-  for h in co edge; do local hh=$CO; [ $h = edge ] && hh=$EDGE; R "$hh" "sudo -n kill \$(cat /tmp/$tag.$h.pid) 2>/dev/null"; done
-  for c in cucp flexric; do [ -f /tmp/$tag.$c.tcpdump.pid ] && sudo -n kill $(cat /tmp/$tag.$c.tcpdump.pid) 2>/dev/null; done
-  R "$CO" "docker exec ue_0 pkill -INT -f 'ping -D -i 0.01' 2>/dev/null; docker exec ue_0 pkill -INT iperf3 2>/dev/null; true"
-  sleep 1
+  stop_collectors; trap - INT TERM
   [ -n "$exp" ] && R "$CO" "mv $exp $RUN/exp"
   R "$CO" "cat > $RUN/experiment.log" < "$LOGS/$tag.exp.log"
   R "$CO" "cat > $RUN/samplers/core.csv" < /tmp/$tag.core.csv
@@ -196,6 +204,7 @@ case "${1:-}" in
   down) down ;;
   status) status ;;
   campaign) shift; campaign "$@" ;;
+  stop) stop_collectors; say "collectors stopped on all hosts" ;;
   run) shift; need_access; run_one "${1:?mode: reloc|cr|mig|back}"; report ;;
   *) sed -n 2,30p "$0"; exit 1 ;;
 esac
