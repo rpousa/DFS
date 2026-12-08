@@ -75,7 +75,7 @@ for ip in $(hostname -I); do
 done
 if [ "$CURRENT_IP" != "$CO_IP" ]; then
     print_warn "Expected IP $CO_IP not found"
-    read -p "Continue anyway? (y/N): " -n 1 -r; echo
+    read -p "Continue anyway? (y/N): " -n 1 -r || REPLY=""; echo
     [[ ! $REPLY =~ ^[Yy]$ ]] && exit 1
 fi
 
@@ -116,9 +116,10 @@ ping -c 1 -W 2 "$EDGE_IP" &> /dev/null && print_info "✓ Can reach Edge ($EDGE_
     print_warn "✗ Cannot reach Edge ($EDGE_IP) — DU_e1 F1-U will fail"
 
 # Existing containers
-if docker compose -f "$COMPOSE_FILE" ps -q 2>/dev/null | grep -q .; then
+SVCS=$(docker compose -f "$COMPOSE_FILE" config --services 2>/dev/null | tr '\n' ' ')   # not the orphans (cadvisor, node_exporter)
+if [ -n "$SVCS" ] && docker compose -f "$COMPOSE_FILE" ps -q $SVCS 2>/dev/null | grep -q .; then
     print_warn "Containers already running"
-    read -p "Stop and restart? (y/N): " -n 1 -r; echo
+    read -p "Stop and restart? (y/N): " -n 1 -r || REPLY=""; echo
     [[ $REPLY =~ ^[Yy]$ ]] && docker compose -f "$COMPOSE_FILE" down
 fi
 
@@ -247,5 +248,5 @@ print_info "Logs:  docker compose -f $COMPOSE_FILE logs -f"
 print_info "Stop:  docker compose -f $COMPOSE_FILE down"
 echo ""
 
-read -p "Show live logs? (y/N): " -n 1 -r; echo
-[[ $REPLY =~ ^[Yy]$ ]] && docker compose -f "$COMPOSE_FILE" logs -f
+read -p "Show live logs? (y/N): " -n 1 -r || REPLY=""; echo
+if [[ $REPLY =~ ^[Yy]$ ]]; then docker compose -f "$COMPOSE_FILE" logs -f; fi

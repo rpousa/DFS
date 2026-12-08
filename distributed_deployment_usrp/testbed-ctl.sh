@@ -57,14 +57,18 @@ deploy() {
     say "git pull on all hosts"; git pull -q; R "$CO" "git pull -q"; R "$EDGE" "git pull -q"
   fi
   [ $fresh = 1 ] && down
-  say "1/4 core  (log $LOGS/deploy_${ts}_core.log)"
-  ./deploy-core.sh </dev/null 2>&1 | tee "$LOGS/deploy_${ts}_core.log" | filt
+  # each step must finish (exit 0) before the next one starts; the full output is in the log
+  step() { local name=$1 log=$LOGS/deploy_${ts}_$1.log; shift
+    "$@" </dev/null 2>&1 | tee "$log" | filt; local rc=${PIPESTATUS[0]}
+    [ "$rc" = 0 ] || say "$name: deploy exited with $rc, see $log"; return "$rc"; }
+  say "1/4 core  (logs in $LOGS/deploy_${ts}_*.log)"
+  step core ./deploy-core.sh || { say "stopped: the other hosts need the core"; return 1; }
   say "2/4 centraloffice"
-  R "$CO" "./deploy-centraloffice.sh </dev/null" 2>&1 | tee "$LOGS/deploy_${ts}_co.log" | filt
+  step co R "$CO" "./deploy-centraloffice.sh </dev/null" || { say "stopped"; return 1; }
   say "3/4 edge (N310 reboot, DU, migration target)"
-  R "$EDGE" "./deploy-edge.sh $nr </dev/null" 2>&1 | tee "$LOGS/deploy_${ts}_edge.log" | filt
+  step edge R "$EDGE" "./deploy-edge.sh $nr </dev/null" || { say "stopped"; return 1; }
   say "4/4 UE"
-  R "$CO" "./deploy-ue.sh $nr </dev/null" 2>&1 | tee "$LOGS/deploy_${ts}_ue.log" | filt
+  step ue R "$CO" "./deploy-ue.sh $nr </dev/null"
   status
 }
 
@@ -83,11 +87,16 @@ where_cuup() {
   local a b; a=$(R "$CO" "docker inspect -f '{{.State.Status}}' cuup_co" 2>/dev/null); b=$(R "$EDGE" "docker inspect -f '{{.State.Status}}' cuup_co" 2>/dev/null)
   [ "$a" = running ] && echo co && return; [ "$b" = running ] && echo edge && return; echo none
 }
+cstate() {        # cstate <host or "" for the core> <container>: running/exited/... or absent
+  local v
+  if [ -n "$1" ]; then v=$(R "$1" "docker inspect -f '{{.State.Status}}' $2 2>/dev/null"); else v=$(docker inspect -f '{{.State.Status}}' "$2" 2>/dev/null); fi
+  echo "${v:-absent}"
+}
 status() {
-  say "core:  $(docker ps -q | wc -l) containers, cucp $(docker inspect -f '{{.State.Status}}' cucp 2>/dev/null)"
-  say "co:    $(R "$CO" 'docker ps -q | wc -l') containers, ue_0 $(R "$CO" "docker inspect -f '{{.State.Status}}' ue_0" 2>/dev/null)"
-  say "edge:  $(R "$EDGE" 'docker ps -q | wc -l') containers, du_e1 $(R "$EDGE" "docker inspect -f '{{.State.Status}}' du_e1" 2>/dev/null)"
-  say "cuup_co: co $(R "$CO" "docker inspect -f '{{.State.Status}}' cuup_co" 2>/dev/null || echo -), edge $(R "$EDGE" "docker inspect -f '{{.State.Status}}' cuup_co" 2>/dev/null || echo -)  -> runs on $(where_cuup)"
+  say "core:  $(docker ps -q | wc -l) containers, cucp $(cstate "" cucp)"
+  say "co:    $(R "$CO" 'docker ps -q | wc -l') containers, ue_0 $(cstate "$CO" ue_0)"
+  say "edge:  $(R "$EDGE" 'docker ps -q | wc -l') containers, du_e1 $(cstate "$EDGE" du_e1)"
+  say "cuup_co: co $(cstate "$CO" cuup_co), edge $(cstate "$EDGE" cuup_co)  -> runs on $(where_cuup)"
   say "slices: $(slice_pings)"
   local left; left=$(R "$CO" "pgrep -fc '[m]etrics-sampler.sh /tmp/tb'; docker exec ue_0 pgrep -fc 'ping -D -i 0.01'" 2>/dev/null | awk '{n+=$1} END {print n+0}')
   [ "${left:-0}" -gt 0 ] 2>/dev/null && say "leftover samplers/pings on the centraloffice: $left (./testbed-ctl.sh stop)"
