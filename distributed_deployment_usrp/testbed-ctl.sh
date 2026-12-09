@@ -6,7 +6,7 @@
 #        non-interactive (prompts answered "no"); --fresh tears every stack down
 #        first, --pull does git pull on all three hosts, --no-reboot keeps the N310s;
 #        if the UE does not get its 3 slices it is recreated up to UE_RETRIES=2 times
-#   down          stop the stacks on edge, centraloffice and core
+#   down          stop the stacks on edge, centraloffice and core, the log agents and collectors
 #   status        containers, where cuup_co runs, one ping per slice, reloc-ctl
 #   campaign [-n REPS] [-s "SEQUENCE"] [--load RATE] [--settle S]
 #        repeats SEQUENCE (default "reloc reloc cr mig back") REPS times (3);
@@ -81,7 +81,10 @@ deploy() {
 }
 
 down() {
-  say "stopping edge, centraloffice, core"
+  stop_collectors
+  say "stopping the relocation log agents"
+  R "$EDGE" "bash ./reloc_agent.sh stop" 2>/dev/null; R "$CO" "bash ./reloc_agent.sh stop" 2>/dev/null; bash ./reloc_agent.sh stop 2>/dev/null
+  say "stopping edge, centraloffice, core (cadvisor and node_exporter stay)"
   R "$EDGE" "docker compose -f docker-compose-edge.yml --profile migrate down" 2>&1 | tail -1
   R "$CO" "docker compose -f docker-compose-centraloffice.yml down" 2>&1 | tail -1
   docker compose -f docker-compose-core.yml down 2>&1 | tail -1
@@ -167,7 +170,7 @@ run_one() {
     reloc|cr|mig) [ "$where" = co ]   || { say "skip $m: cuup_co runs on '$where', needs co"; return 1; } ;;
     back)         [ "$where" = edge ] || { say "skip $m: cuup_co runs on '$where', needs edge"; return 1; } ;;
   esac
-  R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null 2>&1" || { say "skip $m: UE eMBB has no traffic"; diag; return 1; }
+  R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null 2>&1" || { say "skip $m: UE eMBB has no traffic"; diag; return 2; }
   [ -z "$CAMP" ] && CAMP=campaign_$(date +%Y%m%d_%H%M%S) && R "$CO" "mkdir -p results/$CAMP"
   IDX=$((IDX+1)); local RUN="results/$CAMP/$(printf %02d $IDX)_$m" tag="tb$(date +%H%M%S)"
   R "$CO" "mkdir -p $RUN/samplers $RUN/core"
@@ -205,7 +208,12 @@ run_one() {
 
   # stop and collect
   stop_collectors; trap - INT TERM
-  [ -n "$exp" ] && R "$CO" "mv $exp $RUN/exp"
+  if [ -z "$exp" ] || ! R "$CO" "test -f $exp/times.env"; then
+    say "run $IDX ($m) failed: no results from the experiment, see ${RUN}_failed/experiment.log (not added to campaign.csv)"
+    R "$CO" "mv $RUN ${RUN}_failed"; sudo -n rm -f /tmp/$tag.*; R "$CO" "sudo -n rm -f /tmp/$tag.*"; R "$EDGE" "sudo -n rm -f /tmp/$tag.*"
+    return 1
+  fi
+  R "$CO" "mv $exp $RUN/exp"
   R "$CO" "cat > $RUN/samplers/core.csv" < /tmp/$tag.core.csv
   R "$CO" "cat /tmp/$tag.co.csv > $RUN/samplers/co.csv"
   $SSH "$EDGE" "cat /tmp/$tag.edge.csv" | R "$CO" "cat > $RUN/samplers/edge.csv"
@@ -241,7 +249,7 @@ PY
 }
 
 campaign() {
-  local n=3 seq="reloc reloc cr mig back" skips=0
+  local n=3 seq="reloc reloc cr mig back" skips=0 rc
   while [ $# -gt 0 ]; do case $1 in
     -n) n=$2; shift ;; -s) seq=$2; shift ;; --load) LOAD=$2; shift ;; --settle) SETTLE=$2; shift ;; esac; shift; done
   need_access
@@ -251,8 +259,9 @@ campaign() {
   say "campaign $CAMP: $n x [$seq]${LOAD:+, load $LOAD}  -> centraloffice:$TB_DFS/results/$CAMP"
   for r in $(seq 1 "$n"); do
     for m in $seq; do
-      if run_one "$m"; then skips=0; else skips=$((skips+1)); fi
-      [ $skips -ge 2 ] && { say "two runs in a row could not start: campaign stopped"; break 2; }
+      run_one "$m"; rc=$?                     # 2 = the UE has no traffic; 1 = this mode failed or does not fit
+      if [ $rc = 2 ]; then skips=$((skips+1)); else skips=0; fi
+      [ $skips -ge 2 ] && { say "the UE has had no traffic twice in a row: campaign stopped"; break 2; }
       sleep "$SETTLE"
     done
   done

@@ -39,7 +39,7 @@ dt() { awk -v a="$1" -v b="$2" 'BEGIN {printf "%.2f", b - a}'; }
 now() { date +%s.%N; }
 
 # ---- checks ----
-sudo -v || exit 1
+sudo -n true 2>/dev/null || sudo -v || exit 1   # -v alone asks for a password even with NOPASSWD (verifypw=all)
 E true 2>/dev/null || { say "no key login to $EDGE_SSH: ssh-copy-id $EDGE_SSH"; exit 1; }
 EHOME=$(E 'echo $HOME'); EDFS="$EHOME/$EDGE_DFS"
 E "sudo -n tar --version" >/dev/null 2>&1 || { say "the edge needs passwordless 'sudo tar' (checkpoints and the log are root-owned): see the header"; exit 1; }

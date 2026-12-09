@@ -154,7 +154,10 @@ if T:
                  "restore_s": g("t3", "t_rest"), "resume_s": g("t_rest", "t5")}
 frozen = round(w1 - w0, 3) if w0 is not None and w1 is not None and mode != "reloc" else None
 
-out = {"run": os.path.basename(run.rstrip("/")), "mode": mode, "frozen_s": frozen, "procedure_ms": proc,
+# event_co: when the interruption starts (centraloffice clock): checkpoint start, or the relocation procedure start
+event = (w0 + 0.5) if (mode == "reloc" and w0 is not None) else w0
+out = {"run": os.path.basename(run.rstrip("/")), "mode": mode, "event_co": event, "window_co": [w0, w1],
+       "off": off, "frozen_s": frozen, "procedure_ms": proc,
        "checkpoint_mb": ckpt_mb, "steps": steps, "pings": pings, "hosts": hosts, "signalling": sig, "load": load}
 json.dump(out, open(P("run.json"), "w"), indent=1)
 
