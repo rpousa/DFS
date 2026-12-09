@@ -9,6 +9,7 @@
 #   down          stop the stacks on edge, centraloffice and core, the log agents and collectors
 #   status        containers, where cuup_co runs, one ping per slice, reloc-ctl
 #   campaign [-n REPS] [-s "SEQUENCE"] [--load RATE] [--settle S]
+#        (a UE without traffic is recreated once before a run is skipped; UE_RECOVER=0 to skip that)
 #        repeats SEQUENCE (default "reloc reloc cr mig back") REPS times (3);
 #        every run is measured on all three hosts and collected on the
 #        CENTRALOFFICE in results/campaign_<date>/ (campaign.csv, one folder per run)
@@ -116,13 +117,13 @@ status() {
 
 diag() {          # why has the UE no traffic? one screen of facts
   say "diagnosis"
-  R "$CO" 'echo "  ue_0:      $(docker inspect -f "{{.State.Status}} since {{.State.StartedAt}}" ue_0 2>&1)"
+  R "$CO" 'echo "  ue_0:      $(docker inspect -f "{{.State.Status}} {{if .State.Running}}since {{.State.StartedAt}}{{else}}at {{.State.FinishedAt}} (exit {{.State.ExitCode}}){{end}}" ue_0 2>&1)"
      echo "  tun:       $(docker exec ue_0 sh -c "ip -br a | grep oaitun" 2>/dev/null | tr -s " " | paste -sd"|")"
-     echo "  cuup_co:   $(docker inspect -f "{{.State.Status}} since {{.State.StartedAt}}" cuup_co 2>&1), checkpoints: $(sudo -n ls /var/lib/docker/containers/$(docker inspect -f "{{.Id}}" cuup_co 2>/dev/null)/checkpoints 2>/dev/null | paste -sd" ")"
-     p=$(docker inspect -f "{{.State.Pid}}" cuup_co 2>/dev/null); [ -n "$p" ] && [ "$p" != 0 ] && echo "  cuup_co SCTP associations: $(sudo -n cat /proc/$p/net/sctp/assocs 2>/dev/null | tail -n +2 | wc -l) (2 = E1+E2, 0 = held)"
+     echo "  cuup_co:   $(docker inspect -f "{{.State.Status}} {{if .State.Running}}since {{.State.StartedAt}}{{else}}at {{.State.FinishedAt}} (exit {{.State.ExitCode}}){{end}}" cuup_co 2>&1), checkpoints: $(sudo -n ls /var/lib/docker/containers/$(docker inspect -f "{{.Id}}" cuup_co 2>/dev/null)/checkpoints 2>/dev/null | paste -sd" ")"
+     p=$(docker inspect -f "{{.State.Pid}}" cuup_co 2>/dev/null); [ -n "$p" ] && [ "$p" != 0 ] && { r=$(sudo -n cat /proc/$p/net/sctp/assocs 2>/dev/null | awk "NR>1 {print \$13}"); e1=down; e2=down; echo "$r" | grep -qx 38462 && e1=up; echo "$r" | grep -qx 36421 && e2=up; echo "  cuup_co SCTP: E1 $e1, E2 $e2"; }
      echo "  ue_0 log:"; docker logs --tail 400 ue_0 2>&1 | grep -iE "RLF|radio link|out.of.sync|re-?establish|RRCSetup|Detach|deregist" | tail -5 | sed "s/^/    /"
      echo "  cuup_co log:"; docker logs --tail 200 cuup_co 2>&1 | grep -iE "E1|hold|error|assert" | tail -4 | sed "s/^/    /"' 2>&1
-  say "  du_e1 (edge): $(R "$EDGE" "docker inspect -f '{{.State.Status}} since {{.State.StartedAt}}' du_e1" 2>&1)"
+  say "  du_e1 (edge): $(R "$EDGE" "docker inspect -f '{{.State.Status}} {{if .State.Running}}since {{.State.StartedAt}}{{else}}at {{.State.FinishedAt}} (exit {{.State.ExitCode}}){{end}}' du_e1" 2>&1)"
   say "  CU-CP: $(docker logs --tail 300 cucp 2>&1 | grep -iE "CU-UP .* gone|rebound|Accepting new CU-UP|UE .* release|RLF" | tail -3 | paste -sd'|')"
   diag_radio
 }
@@ -155,6 +156,8 @@ on_int() {
   say "stopping the collectors"; stop_collectors; exit 130
 }
 
+ue_ok() { R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null 2>&1"; }
+
 CAMP=""; IDX=0; LOAD=""; SETTLE=20
 run_one() {
   local m=$1 cmd dur where
@@ -170,7 +173,16 @@ run_one() {
     reloc|cr|mig) [ "$where" = co ]   || { say "skip $m: cuup_co runs on '$where', needs co"; return 1; } ;;
     back)         [ "$where" = edge ] || { say "skip $m: cuup_co runs on '$where', needs edge"; return 1; } ;;
   esac
-  R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null 2>&1" || { say "skip $m: UE eMBB has no traffic"; diag; return 2; }
+  if ! ue_ok; then
+    say "UE eMBB has no traffic"; diag
+    if [ "${UE_RECOVER:-1}" = 1 ]; then
+      say "recreating the UE (deploy-ue.sh --restart; UE_RECOVER=0 skips this)"
+      R "$CO" "./deploy-ue.sh --restart </dev/null" 2>&1 | filt
+      sleep 5
+    fi
+    ue_ok || { say "skip $m: still no traffic"; return 2; }
+    say "UE back: $(slice_pings)"
+  fi
   [ -z "$CAMP" ] && CAMP=campaign_$(date +%Y%m%d_%H%M%S) && R "$CO" "mkdir -p results/$CAMP"
   IDX=$((IDX+1)); local RUN="results/$CAMP/$(printf %02d $IDX)_$m" tag="tb$(date +%H%M%S)"
   R "$CO" "mkdir -p $RUN/samplers $RUN/core"
@@ -250,6 +262,7 @@ PY
 
 finish() {        # the campaign's results are complete: summary, plots, then the DONE marker
   [ -n "$CAMP" ] || return 0
+  R "$CO" "test -s results/$CAMP/campaign.csv" || { say "no finished run in results/$CAMP: nothing saved (no DONE)"; return 0; }
   say "summary (mean ± sd per mode):"; report
   if R "$CO" "python3 -c 'import matplotlib' 2>/dev/null"; then
     R "$CO" "python3 plot-campaign.py results/$CAMP" >/dev/null 2>&1 && say "plots: results/$CAMP/plots/" || say "plot-campaign.py failed (the results are complete anyway)"
