@@ -248,6 +248,19 @@ for m in sorted({r["mode"] for r in rows}):
 PY
 }
 
+finish() {        # the campaign's results are complete: summary, plots, then the DONE marker
+  [ -n "$CAMP" ] || return 0
+  say "summary (mean ± sd per mode):"; report
+  if R "$CO" "python3 -c 'import matplotlib' 2>/dev/null"; then
+    R "$CO" "python3 plot-campaign.py results/$CAMP" >/dev/null 2>&1 && say "plots: results/$CAMP/plots/" || say "plot-campaign.py failed (the results are complete anyway)"
+  else
+    say "plots skipped: matplotlib missing on the centraloffice (sudo apt install -y python3-matplotlib)"
+  fi
+  # fetch-results.ps1 (on your PC) only copies campaigns that have this file
+  R "$CO" "printf 'finished %s\nruns %s\nfailed %s\n' \"\$(date -Is)\" \"\$(ls -d results/$CAMP/[0-9]*_* 2>/dev/null | grep -vc _failed)\" \"\$(ls -d results/$CAMP/*_failed 2>/dev/null | wc -l)\" > results/$CAMP/DONE"
+  say "saved: centraloffice:$TB_DFS/results/$CAMP (DONE written)"
+}
+
 campaign() {
   local n=3 seq="reloc reloc cr mig back" skips=0 rc
   while [ $# -gt 0 ]; do case $1 in
@@ -265,7 +278,7 @@ campaign() {
       sleep "$SETTLE"
     done
   done
-  say "summary (mean ± sd per mode):"; report
+  finish
 }
 
 case "${1:-}" in
@@ -274,7 +287,7 @@ case "${1:-}" in
   status) status ;;
   campaign) shift; campaign "$@" ;;
   stop) stop_collectors; say "collectors stopped on all hosts" ;;
-  run) shift; need_access; run_one "${1:?mode: reloc|cr|mig|back}" && report ;;
+  run) shift; need_access; run_one "${1:?mode: reloc|cr|mig|back}"; finish ;;
   diag) diag ;;
   *) sed -n 2,30p "$0"; exit 1 ;;
 esac

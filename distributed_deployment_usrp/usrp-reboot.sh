@@ -6,6 +6,7 @@
 # segfault at "setting rx channel 0". A reboot reloads the FPGA (XG is kept).
 set -u
 cd "$(dirname "$0")"
+[ -f ./testbed.env ] || { if [ -f ./testbed.env.example ]; then cp ./testbed.env.example ./testbed.env && echo "testbed.env was missing: created it from testbed.env.example" >&2; else echo "WARNING: no testbed.env (nor testbed.env.example): compose defaults, wrong radio settings" >&2; fi; }
 [ -f ./testbed.env ] && { set -a; . ./testbed.env; set +a; }
 case "${1:-}" in
   co)   SDR="${CO_SDR_ARGS:-addr=192.168.10.2}";   IMG=ue:comnetsemu; CT=ue_0 ;;

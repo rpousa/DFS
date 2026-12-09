@@ -2,3 +2,9 @@ logs
 .reloc_agent
 .usrp-reboot.log
 __pycache__/
+# per-machine settings; the template is testbed.env.example
+testbed.env
+testbed-hosts.local.env
+testbed-hosts.env.*.bak
+# campaigns copied to this PC by fetch-results.sh
+testbed-results/

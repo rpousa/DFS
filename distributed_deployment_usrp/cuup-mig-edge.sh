@@ -10,6 +10,7 @@
 #   status  holder, cuup_co, checkpoints received
 set -u
 cd "$(dirname "$0")"
+[ -f ./testbed.env ] || { if [ -f ./testbed.env.example ]; then cp ./testbed.env.example ./testbed.env && echo "testbed.env was missing: created it from testbed.env.example" >&2; else echo "WARNING: no testbed.env (nor testbed.env.example): compose defaults, wrong radio settings" >&2; fi; }
 [ -f ./testbed.env ] && { set -a; . ./testbed.env; set +a; }
 DC="docker compose -f docker-compose-edge.yml --profile migrate"
 say() { echo "[cuup-mig-edge] $*"; }

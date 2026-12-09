@@ -7,6 +7,7 @@
 set -u
 cd "$(dirname "$0")"
 # USRP / testbed settings: exported so docker compose interpolates them
+[ -f ./testbed.env ] || { if [ -f ./testbed.env.example ]; then cp ./testbed.env.example ./testbed.env && echo "testbed.env was missing: created it from testbed.env.example" >&2; else echo "WARNING: no testbed.env (nor testbed.env.example): compose defaults, wrong radio settings" >&2; fi; }
 [ -f ./testbed.env ] && { set -a; . ./testbed.env; set +a; }
 
 echo "================================================"

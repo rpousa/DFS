@@ -6,5 +6,6 @@
 #   ./dc.sh -f docker-compose-edge.yml up -d du_e1
 #   ./dc.sh -f docker-compose-centraloffice.yml config | grep -E "uecap|ue-nb-ant"
 cd "$(dirname "$0")"
+[ -f ./testbed.env ] || { if [ -f ./testbed.env.example ]; then cp ./testbed.env.example ./testbed.env && echo "testbed.env was missing: created it from testbed.env.example" >&2; else echo "WARNING: no testbed.env (nor testbed.env.example): compose defaults, wrong radio settings" >&2; fi; }
 set -a; . ./testbed.env; set +a
 exec docker compose "$@"

@@ -10,6 +10,7 @@
 #   blocks stuck (flush timeouts, op_timeout, segfault at "setting rx channel").
 set -u
 cd "$(dirname "$0")"
+[ -f ./testbed.env ] || { if [ -f ./testbed.env.example ]; then cp ./testbed.env.example ./testbed.env && echo "testbed.env was missing: created it from testbed.env.example" >&2; else echo "WARNING: no testbed.env (nor testbed.env.example): compose defaults, wrong radio settings" >&2; fi; }
 [ -f ./testbed.env ] && { set -a; . ./testbed.env; set +a; }
 CORE_IP="${CORE_IP:-192.168.1.210}"
 COMPOSE_FILE="docker-compose-centraloffice.yml"
