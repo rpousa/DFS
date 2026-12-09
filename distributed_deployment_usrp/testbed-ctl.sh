@@ -1,7 +1,7 @@
 #!/bin/bash
 # testbed-ctl.sh <command> ...   -- run on the CORE (one-time: ./ssh-setup.sh --sudo)
 #
-#   deploy [--pull] [--fresh] [--no-reboot]
+#   deploy (or up) [--pull] [--fresh] [--no-reboot]
 #        core -> centraloffice -> edge -> UE, each host's deploy script over ssh,
 #        non-interactive (prompts answered "no"); --fresh tears every stack down
 #        first, --pull does git pull on all three hosts, --no-reboot keeps the N310s;
@@ -201,7 +201,7 @@ run_one() {
   local oco oed; oco=$(offset "$CO"); oed=$(offset "$EDGE")
   say "run $IDX: $m   (offsets co ${oco}s edge ${oed}s)"
 
-  trap on_int INT TERM
+  trap on_int INT TERM HUP        # HUP: the ssh session to the core was lost
   # samplers on the three hosts, capture of the core's SCTP in the CU-CP and FlexRIC namespaces
   sudo -n bash -c "nohup bash $HERE/metrics-sampler.sh /tmp/$tag.core.csv 0.1 cuup_co >/dev/null 2>&1 </dev/null & echo \$! > /tmp/$tag.core.pid"
   for h in co edge; do
@@ -231,7 +231,7 @@ run_one() {
   sleep 2
 
   # stop and collect
-  stop_collectors; trap - INT TERM
+  stop_collectors; trap - INT TERM HUP
   if [ -z "$exp" ] || ! R "$CO" "test -f $exp/times.env"; then
     say "run $IDX ($m) failed: no results from the experiment, see ${RUN}_failed/experiment.log (not added to campaign.csv)"
     R "$CO" "mv $RUN ${RUN}_failed"; sudo -n rm -f /tmp/$tag.*; R "$CO" "sudo -n rm -f /tmp/$tag.*"; R "$EDGE" "sudo -n rm -f /tmp/$tag.*"
@@ -307,7 +307,7 @@ campaign() {
 }
 
 case "${1:-}" in
-  deploy) shift; deploy "$@" ;;
+  deploy|up) shift; deploy "$@" ;;
   down) down ;;
   status) status ;;
   campaign) shift; campaign "$@" ;;
