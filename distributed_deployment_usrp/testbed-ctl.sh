@@ -125,7 +125,19 @@ diag() {          # why has the UE no traffic? one screen of facts
      echo "  cuup_co log:"; docker logs --tail 200 cuup_co 2>&1 | grep -iE "E1|hold|error|assert" | tail -4 | sed "s/^/    /"' 2>&1
   say "  du_e1 (edge): $(R "$EDGE" "docker inspect -f '{{.State.Status}} {{if .State.Running}}since {{.State.StartedAt}}{{else}}at {{.State.FinishedAt}} (exit {{.State.ExitCode}}){{end}}' du_e1" 2>&1)"
   say "  CU-CP: $(docker logs --tail 300 cucp 2>&1 | grep -iE "CU-UP .* gone|rebound|Accepting new CU-UP|UE .* release|RLF" | tail -3 | paste -sd'|')"
+  diag_core
   diag_radio
+}
+diag_core() {     # core side: disk, network functions, what AMF / CU-CP / FlexRIC said recently
+  say "  core disk: $(df -P / /var/lib/docker 2>/dev/null | awk 'NR>1 {print $6" "$5}' | sort -u | paste -sd' ')"
+  local c st down=""
+  for c in mysql nrf amf smf pcf nssf udm udr ausf upf_core flexric cucp; do
+    st=$(docker inspect -f '{{.State.Status}}' $c 2>/dev/null); [ "$st" = running ] || down="$down $c:${st:-absent}"
+  done
+  say "  core NFs not running:${down:- none}"
+  say "  AMF (15 min): $(docker logs --since 15m amf 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -iE 'reject|fail|error|registration' | tail -3 | cut -c1-150 | paste -sd'|')"
+  say "  CU-CP (15 min): $(docker logs --since 15m cucp 2>&1 | grep -iE 'NGAP|reject|release|InitialUE|registration' | tail -3 | cut -c1-150 | paste -sd'|')"
+  say "  FlexRIC (24 h): $(docker logs --since 24h flexric 2>&1 | grep -iE 'E2 SETUP|remov|assert|segmentation|abort|error' | tail -3 | cut -c1-150 | paste -sd'|')"
 }
 diag_radio() {    # radio side: DU and UE falling behind their N310 (U = underflow, L = late), UL failures
   R "$EDGE" 'echo "  du_e1: U/L markers in the last 5 min: $(docker logs --since 5m du_e1 2>&1 | grep -oE "[UL]{4,}" | tr -d "\n" | wc -c)"
