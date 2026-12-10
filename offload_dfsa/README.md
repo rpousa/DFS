@@ -7,7 +7,7 @@ We work one step at a time; each step has an exit test before the next one start
 | Step | Folder | What | Status |
 |---|---|---|---|
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | ready to run, results pending |
-| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) ran 10 Dec: dump fails on **file locks**, UPF unharmed; rerun with `file-locks`. (2) after (1) |
+| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) next |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
@@ -64,10 +64,19 @@ bash offload_dfsa/step0b_upf_criu/upf-dump-test.sh
 - **The UPF survived.** It kept its PID and kept forwarding (5/5 pings after the dump). The eMBB ping gap was 0.226 s with 8 of 799 pings lost.
 - **No established TCP connections,** so `tcp-established` is not needed (so far).
 
-**Next.**
+**Second run, with `file-locks` in `/etc/criu/runc.conf`: passed.**
+- The dump works in 0.44 s and makes a 4 MB checkpoint.
+- The UPF keeps its PID and forwards 5/5 pings after the dump. The eMBB gap was 0.282 s, with 10 of 824 pings lost.
+- The lock is a POSIX write lock on `/run/oai_upf00.pid`.
+
+**What was needed.**
 1. Enable dumping file locks on the centraloffice, and later on the edge, which receives migrations:
    ```bash
    grep -qx file-locks /etc/criu/runc.conf || echo file-locks | sudo tee -a /etc/criu/runc.conf
    ```
    This applies to every `docker checkpoint` on that host, the CU-UP's included. CRIU then saves the locks and takes them again on restore.
 2. Rerun the test. The script now also lists the files the UPF holds locks on (`lslocks`).
+
+The edge still needs the same line, since it receives migrations.
+
+Progress is tracked step by step in the guide page "Offloading and DFSA xApp: step guide" (claude.ai artifact).
