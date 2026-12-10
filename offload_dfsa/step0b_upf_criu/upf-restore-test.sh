@@ -18,8 +18,9 @@
 # time, checkpoint size, ping gap and loss, the UPF's PID inside its namespace, its links
 # and routes after, eMBB after, CRIU's errors, the UPF's own log. testbed-ctl.sh adds the
 # SMF's log (on the core): whether the PFCP association to the UPF survived.
-# If upf_co is not back and forwarding at the end, it is recreated and the UE restarted
-# (RECOVER=0 skips that).
+# If upf_co is not back and forwarding at the end, it is recreated (RECOVER=0 skips that),
+# but the SMF has dropped it by then (no PFCP heartbeat for ~25 s) and associates only at
+# its own start: the testbed then needs a redeploy (testbed.sh up --fresh).
 # Results: DFS/results/data/upf_restore_<time>/ (summary.txt and the raw files).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); DFS=$(cd "$HERE/../.." && pwd); DEPLOY=${HERE%/*}
@@ -34,6 +35,7 @@ netsnap() {   # links, addresses and routes of the UPF's netns, its processes, i
   echo "links:";  sudo -n nsenter -t "$pid" -n ip -br link 2>&1 | sed 's/^/  /'
   echo "addrs:";  sudo -n nsenter -t "$pid" -n ip -o addr 2>&1 | awk '{print "  " $2, $3, $4}'
   echo "routes:"; sudo -n nsenter -t "$pid" -n ip route 2>&1 | sed 's/^/  /'
+  echo "tun details:"; sudo -n nsenter -t "$pid" -n ip -d link show type tun 2>&1 | sed 's/^/  /'
   echo "processes:"; docker top "$CT" -eo pid,comm 2>/dev/null | sed 's/^/  /'
   echo "NSpid:"; grep NSpid "/proc/$pid/status" 2>/dev/null | sed 's/^/  /'
 }
@@ -47,6 +49,8 @@ case $nm in container:*) ;; *) say "$CT owns its network ($nm): Docker cannot re
 [ "$(docker version -f '{{.Server.Experimental}}' 2>/dev/null)" = true ] || { say "Docker experimental is off (needed for docker checkpoint)"; exit 1; }
 command -v criu >/dev/null || { say "criu is not installed"; exit 1; }
 grep -qx file-locks /etc/criu/runc.conf 2>/dev/null || { say "file-locks is not in /etc/criu/runc.conf (the UPF holds a lock): see step 0b(1)"; exit 1; }
+grep -q '^log-file' /etc/criu/runc.conf 2>/dev/null || { say "no log-file in /etc/criu/runc.conf: a failed restore would leave no CRIU log. Add it:"
+  say "  echo 'log-file /var/log/criu-runc.log' | sudo tee -a /etc/criu/runc.conf"; exit 1; }
 [ "$(pings_ok)" -ge 3 ] 2>/dev/null || { say "no eMBB traffic from ue_0 ($IFACE -> $TGT): bring the UE up first"; exit 1; }
 
 ID=$(docker inspect -f '{{.Id}}' "$CT"); PID=$(docker inspect -f '{{.State.Pid}}' "$CT")
@@ -58,6 +62,7 @@ say "$CT pid $PID, netns of ${nm#container:}, tun device(s): ${TUNS:-none}"
 
 # ---- ping eMBB through the UPF, checkpoint (stops it), restore ----
 CRLOG=/var/log/criu-runc.log; crlog_off=$(sudo -n stat -c %s "$CRLOG" 2>/dev/null || echo 0)
+touch "$OUT/.stamp"
 docker exec ue_0 sh -c "ping -D -i 0.01 -W 1 -I $IFACE $TGT" > "$OUT/ping.txt" 2>&1 &
 PING=$!
 sleep 4
@@ -99,7 +104,7 @@ if [ $rc_rest = 0 ] && [ "$after" -lt 3 ] && [ -n "$TUNS" ] && [ "${REPAIR:-1}" 
       grep -E "^  $d inet" "$OUT/net_before.txt" | while read -r dev fam addr; do
         echo "+ ip addr replace $addr dev $dev"; sudo -n nsenter -t "$pid2" -n ip addr replace "$addr" dev "$dev" 2>&1; done
     done
-    sed -n '/^routes:/,/^processes/p' "$OUT/net_before.txt" | grep ' dev tun' | sed 's/^  //' | while read -r r; do
+    sed -n '/^routes:/,/^tun details/p' "$OUT/net_before.txt" | grep ' dev tun' | sed 's/^  //' | while read -r r; do
       echo "+ ip route replace $r"; sudo -n nsenter -t "$pid2" -n ip route replace $r 2>&1; done
   } > "$OUT/repair.txt"
   t_rep=$(dt "$tr0" "$(now)"); repaired=yes
@@ -112,9 +117,15 @@ netsnap > "$OUT/net_after.txt"
 # ---- what happened ----
 state=$(docker inspect -f '{{.State.Status}}' "$CT" 2>/dev/null)
 sudo -n tail -c +$((crlog_off + 1)) "$CRLOG" > "$OUT/criu-runc.log" 2>/dev/null
+# CRIU's own dump.log / restore.log: runc leaves them in the checkpoint folder or containerd's task dirs
+sudo -n find /var/lib/docker/containers/$ID/checkpoints /var/lib/containerd /run/containerd -newer "$OUT/.stamp" \
+     \( -name 'dump.log' -o -name 'restore.log' -o -name 'criu-dump.log' -o -name '*.log' -path '*criu*' \) 2>/dev/null \
+  | while read -r f; do sudo -n cp "$f" "$OUT/criu_$(echo "${f#/}" | tr / _)"; done
+sudo -n chown "$(id -u):$(id -g)" "$OUT"/criu_* 2>/dev/null
 docker checkpoint rm "$CT" "$NAME" >/dev/null 2>&1
 docker logs --since "$(date -d @"${t0%.*}" -Is)" "$CT" > "$OUT/upf_log.txt" 2>&1
 gap=$(awk -F'[][]' '/bytes from/ {t=$2; if (p) {d=t-p; if (d>m) m=d}; p=t} END {printf "%.3f", m}' "$OUT/ping.txt")
+last=$(awk -F'[][]' '/bytes from/ {t=$2} END {print t}' "$OUT/ping.txt")
 recv=$(grep -c "bytes from" "$OUT/ping.txt"); sent=$(grep -oE "^[0-9]+ packets transmitted" "$OUT/ping.txt" | cut -d' ' -f1)
 echo "mode=upf-restore t0=$t0 t1=$t1 t2=$t2 t_end=$t_end" > "$OUT/times.env"
 pids_in() { sed -n '/^processes/,/^NSpid/p' "$1" | awk 'NR>2 && $1 ~ /^[0-9]+$/ {print $2}' | sort | tr '\n' ' '; }
@@ -131,24 +142,26 @@ verdict="restore OK"
   echo "restore        rc $rc_rest  $(dt "$t1" "$t2") s   frozen (checkpoint start -> restored) $(dt "$t0" "$t2") s"
   [ $repaired = yes ] && echo "tun repair     ${t_rep} s   (repair.txt)"
   echo "ping gap       $gap s   (sent ${sent:-?}, replies $recv, lost $(( ${sent:-$recv} - recv )))   at 100/s on eMBB"
+  echo "since last reply $(dt "${last:-$t0}" "$t_end") s at the end (> ~1 s: eMBB never came back; the gap above is then between replies only)"
   echo "after          $after/5 pings through $CT"
   echo "tun devices    before: ${TUNS:-none}"
   echo "tun settings missing right after the restore:"; [ -n "$missing" ] && echo "$missing" | sed 's/^/  /' || echo "  none"
   echo "process names  before: $(pids_in "$OUT/net_before.txt")"
   echo "               after:  $(pids_in "$OUT/net_after.txt")"
-  echo "criu errors:"; grep -hE "Error|Unsupported|unsupported|Can't" "$OUT/criu-runc.log" "$OUT/checkpoint.txt" "$OUT/restore.txt" 2>/dev/null | head -15 | sed 's/^/  /'
+  echo "criu errors:"; grep -hE "Error|Unsupported|unsupported|Can't|No tun" "$OUT/criu-runc.log" "$OUT"/criu_* "$OUT/checkpoint.txt" "$OUT/restore.txt" 2>/dev/null | head -15 | sed 's/^/  /'
   echo "upf log since the checkpoint (errors, PFCP, heartbeat):"
   grep -iE "error|fail|assert|abort|heartbeat|pfcp|association|terminat|tun" "$OUT/upf_log.txt" | tail -12 | sed 's/^/  /'
   echo "VERDICT        $verdict"
 } | tee "$OUT/summary.txt"
 
 if [ "$state" != running ] || [ "$after" -lt 3 ]; then
+  # The SMF drops a UPF that misses its PFCP heartbeats (every 10 s, 2 retries: ~25 s)
+  # and associates only at its own start, so a new upf_co alone brings no sessions back.
   if [ "${RECOVER:-1}" = 1 ]; then
-    say "recovering: recreate $CT (the holder stays), then restart the UE"
-    ( cd "$DEPLOY" && ./dc.sh -f docker-compose-centraloffice.yml up -d --force-recreate --no-deps "$CT" && ./deploy-ue.sh --restart </dev/null ) > "$OUT/recover.txt" 2>&1
-    r=$(pings_ok); say "recovery: eMBB ${r:-0}/5 pings (recover.txt)"
-  else
-    say "not recovered (RECOVER=0): cd $DEPLOY && ./dc.sh -f docker-compose-centraloffice.yml up -d --force-recreate --no-deps $CT && ./deploy-ue.sh --restart"
+    say "recreating $CT (the holder stays) so the layout is clean"
+    ( cd "$DEPLOY" && ./dc.sh -f docker-compose-centraloffice.yml up -d --force-recreate --no-deps "$CT" ) > "$OUT/recover.txt" 2>&1
   fi
+  say "eMBB is down: the SMF has dropped upf_co and does not take it back by itself. Redeploy: bash testbed.sh up --fresh (PC)"
+  echo "RECOVERY       redeploy needed: bash testbed.sh up --fresh" >> "$OUT/summary.txt"
 fi
 say "files in $OUT"

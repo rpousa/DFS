@@ -23,6 +23,8 @@
 #                 (eMBB stops ~0.5 s); DFS/results/data/upf_dump_<date> on the centraloffice
 #   upf-restore   offload_dfsa step 0b(2): checkpoint + restore of upf_co (holder layout, eMBB
 #                 stops ~1 s), with the SMF's log; DFS/results/data/upf_restore_<date> on the centraloffice
+#   tun-probe     can CRIU restore a process holding a tun device in the holder layout? Two
+#                 throw-away containers on the centraloffice, testbed untouched; tun_probe_<date>
 # Stacks started from another folder (another compose project, e.g. the old
 # distributed_deployment_usrp) are brought down too: compose-down.sh.
 #
@@ -363,5 +365,7 @@ case "${1:-}" in
   checks) shift; checks "$@" ;;
   upf-dump) upf_dump ;;
   upf-restore) upf_restore ;;
-  *) sed -n 2,37p "$HERE/${0##*/}"; exit 1 ;;
+  tun-probe) need_access; R "$CO" "bash step0b_upf_criu/tun-probe.sh"; rc=$?
+             R "$CO" "d=\$(ls -d $RES/tun_probe_* 2>/dev/null | tail -1); [ -n \"\$d\" ] && touch \"\$d/DONE\""; exit $rc ;;
+  *) sed -n 2,39p "$HERE/${0##*/}"; exit 1 ;;
 esac

@@ -12,7 +12,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 |---|---|---|---|
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
-| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) ready: `upf_co` behind the holder `upf_co_net`, `testbed.sh upf-restore` |
+| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) **restore failed** 10 Dec (likely the tun device); `tun-probe` next |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
@@ -120,6 +120,17 @@ bash testbed.sh upf-restore                   # PC (or ./testbed-ctl.sh upf-rest
 - **Results.** `../results/data/upf_restore_<date>/summary.txt`: checkpoint and restore time, frozen time, size, ping gap and loss, tun settings missing after the restore, CRIU errors, the UPF's log.
 
 **Exit test:** the restored UPF forwards eMBB and the SMF keeps the association. If it does not, migration moves only CU-UP + app (plan §9).
+
+### Results
+
+**10 Dec 2026, first run (15:09): restore failed.**
+- Checkpoint OK: 0.35 s, 4 MB. Restore: `criu failed: type RESTORE errno 0` after 0.75 s; `upf_co` stayed exited and eMBB stopped.
+- CRIU's own log was not kept (no `log-file` in `/etc/criu/runc.conf`). Likely cause: the tun device. CRIU restores a tun file by finding its tun link among the links of the network namespace it restored; Docker's namespace is external (the holder's), so CRIU restores no links and probably finds no `tun0`. To be confirmed with the log.
+- **The SMF drops a silent UPF after ~25 s** (PFCP heartbeat every 10 s, 2 retries: 15:10:08 "remove the association with this UPF") and associates only at its own start (`start_upf_association` in `smf_app.cpp`). A new `upf_co` alone therefore brings no sessions back: the recovery needs a redeploy. Conversely, a restore within a few seconds stays well inside that window.
+
+**Next:**
+1. On the centraloffice and the edge, keep CRIU's log: `echo 'log-file /var/log/criu-runc.log' | sudo tee -a /etc/criu/runc.conf` (`upf-restore` now refuses to run without it).
+2. `bash testbed.sh tun-probe`: two throw-away containers from the UPF image in the holder layout (testbed untouched). A: the probe creates its tun as the UPF does; B: the holder creates a persistent tun and the probe attaches to it. Checkpoint + restore of each, with CRIU's log. Tells whether the tun is the cause and whether a persistent tun in the holder avoids it.
 
 ## Switching the testbed to this folder
 

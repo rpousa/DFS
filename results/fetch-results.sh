@@ -74,12 +74,12 @@ OPT=(-o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new)
 oncore() {                     # run a command on the core, non-interactive
   ssh "${OPT[@]}" "$CORE" "$1" || die "ssh to the core ($CORE) failed: bash $0 --setup"
 }
-KINDS='campaign_* offload_checks_* upf_dump_* upf_restore_*'   # result folders that are copied
+KINDS='campaign_* offload_checks_* upf_dump_* upf_restore_* tun_probe_*'   # result folders that are copied
 remote_campaigns() {           # $1 = 1: only saved (DONE) ones
   local t=""; [ "$1" = 1 ] && t='test -f $d/DONE &&'
   local out
   out=$(oncore "ssh -o BatchMode=yes -o ConnectTimeout=8 $CO 'cd $TB_RESULTS 2>/dev/null || exit 0; for d in $KINDS; do test -d \$d && $t echo \$d; done; true'") || return 1
-  printf '%s\n' "$out" | tr -d '\r' | grep -E '^(campaign|offload_checks|upf_dump|upf_restore)_' || true
+  printf '%s\n' "$out" | tr -d '\r' | grep -E '^(campaign|offload_checks|upf_dump|upf_restore|tun_probe)_' || true
 }
 is_here() { [ -f "$DEST/$1/DONE" ]; }
 
@@ -94,7 +94,7 @@ fetch() {
   rm -rf "${DEST:?}/$n"; mv "$DEST/.partial/$n" "$DEST/$n"     # only a complete copy gets its name
   say "saved $DEST/$n"
   [ -f "$DEST/$n/plots/summary.md" ] && cat "$DEST/$n/plots/summary.md"
-  [ -f "$DEST/$n/summary.txt" ] && cat "$DEST/$n/summary.txt"          # upf_dump_*, upf_restore_*
+  [ -f "$DEST/$n/summary.txt" ] && cat "$DEST/$n/summary.txt"          # upf_dump_*, upf_restore_*, tun_probe_*
   return 0
 }
 fetch_new() {                  # sets GOT = number of campaigns copied
