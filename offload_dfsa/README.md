@@ -6,7 +6,7 @@ We work one step at a time; each step has an exit test before the next one start
 
 | Step | Folder | What | Status |
 |---|---|---|---|
-| 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | ready to run, results pending |
+| 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) next |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
@@ -34,6 +34,20 @@ It is read-only: nothing is installed or changed on any host. For each host, `ch
 Reports go to `../results/data/offload_checks_<date>/<host>.txt`. The script prints each host's summary block at the end.
 
 **Exit test:** one free core (with a free sibling) per placement, or a decision on which cores to take from whom; cycles per container counted; netem available; uplink per slice known.
+
+### Results (10 Dec 2026, from the core)
+
+| | core | centraloffice | edge |
+|---|---|---|---|
+| CPUs / isolated | 4 / none | 28 / 4-27 | 28 / 4-27 |
+| CPUs free with a free sibling | none | **14, 15** (siblings 0, 1 carry the host) | **none**: an edge app takes cores from the DU (3-20) |
+| frequency | acpi-cpufreq 400-2601 MHz | acpi-cpufreq 1000-1901 MHz | acpi-cpufreq 1000-1901 MHz |
+| RAPL / perf per container / netem | yes / yes / yes | yes / yes / yes | yes / yes / yes |
+| CRIU, Docker experimental | no (not a migration host) | yes | yes |
+
+**UE uplink** (iperf3 TCP, 10 s): eMBB **17.4 Mbit/s**, URLLC **19.1 Mbit/s**. A 100 KB payload therefore takes about 45 ms to send, and 1 MB about 0.45 s.
+
+**Still to decide:** which cores the apps get. Proposed: centraloffice `ue_app` on 14 and `app_co` on 15; on the edge, two DU cores on which the DU's threads do not run, read from the container section of `edge.txt`.
 
 ## Step 0b(1): can CRIU dump the UPF?
 
