@@ -1,5 +1,6 @@
 #!/bin/bash
-# run-checks.sh - step 0 of offload_dfsa, run on the CORE:
+# run-checks.sh - step 0 of offload_dfsa, run on the CORE (on another machine it makes
+# only that machine's own report):
 #   bash offload_dfsa/step0_checks/run-checks.sh [--uplink]
 # Runs check-host.sh on the core, the centraloffice and the edge (over ssh, nothing to
 # install there) and keeps one report per host in DFS/results/data/offload_checks_<date>/.
@@ -12,14 +13,27 @@ OUT="$DFS/results/data/offload_checks_$(date +%Y%m%d_%H%M%S)"; mkdir -p "$OUT"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=8"
 say() { echo "[step0] $*"; }
 
+# which of the three is this machine? (its own report is made locally, the others over ssh)
+ME=""; for ip in $(hostname -I 2>/dev/null); do
+  case $ip in "$CORE_IP") ME=core ;; "$CO_IP") ME=co ;; "$EDGE_IP") ME=edge ;; esac
+done
+if [ -z "$ME" ]; then
+  say "this machine has none of the addresses in testbed-hosts.env: it is treated as the core"
+elif [ "$ME" != core ]; then
+  say "this is the $ME, not the core: only the core has key login to the others."
+  say "run it on the core for all three; here only this machine's own report is made."
+fi
 for h in core co edge; do
-  case $h in core) t="" ;; co) t="$CO_USER@$CO_IP" ;; edge) t="$EDGE_USER@$EDGE_IP" ;; esac
+  case $h in core) t="$CORE_USER@$CORE_IP" ;; co) t="$CO_USER@$CO_IP" ;; edge) t="$EDGE_USER@$EDGE_IP" ;; esac
+  if [ "$h" = "${ME:-core}" ]; then say "$h (this machine) ..."; bash "$HERE/check-host.sh" > "$OUT/$h.txt" 2>&1; continue; fi
+  [ "$ME" = core ] || [ -z "$ME" ] || continue
   say "$h ..."
-  if [ -z "$t" ]; then bash "$HERE/check-host.sh" > "$OUT/$h.txt" 2>&1
-  else $SSH "$t" 'bash -s' < "$HERE/check-host.sh" > "$OUT/$h.txt" 2>&1 || say "$h: ssh failed, see $OUT/$h.txt"; fi
+  $SSH "$t" 'bash -s' < "$HERE/check-host.sh" > "$OUT/$h.txt" 2>&1 || say "$h: ssh failed, see $OUT/$h.txt"
 done
 
-if [ "${1:-}" = --uplink ]; then
+if [ "${1:-}" = --uplink ] && [ -n "$ME" ] && [ "$ME" != core ]; then
+  say "--uplink skipped: it needs the core's key login to the centraloffice and the edge"
+elif [ "${1:-}" = --uplink ]; then
   say "uplink per slice (10 s each)"
   co="$CO_USER@$CO_IP"; edge="$EDGE_USER@$EDGE_IP"
   {
