@@ -10,7 +10,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 
 | Step | Folder | What | Status |
 |---|---|---|---|
-| D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | copied 10 Dec; switch-over and retest next |
+| D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **switched** 10 Dec 13:10: CPU map as planned (14, 15, 16 free); relocation rerun pending (fix below) |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) next |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
@@ -106,6 +106,10 @@ bash step0b_upf_criu/upf-dump-test.sh      # on the centraloffice itself
 The edge has the same line now, since it receives migrations.
 
 ## Switching the testbed to this folder
+
+**Done 10 Dec.** Deploy OK; checks: on the centraloffice cuup_co, upf_co, ext_dn_co on 0-3, agents on 0-1, nothing on 14-27; on the edge du_e1 on 3-15, agents on 0-1, 2 and 16 free. Two fixes after the first run:
+- the holder `cuup_co_net` had no cpuset (on the edge its thread sat on the DU's CPU 3): now on `EDGE_HOST_CPUS` / `CO_HOST_CPUS`;
+- `run reloc` asked for the CU-UP the UE was already on (after a fresh deploy reloc-ctl does not know the serving CU-UP); `testbed-ctl.sh` now takes UE and CU-UP from the CU-CP log.
 
 Once, after you have committed and pushed this folder from the PC:
 

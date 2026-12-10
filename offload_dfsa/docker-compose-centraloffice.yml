@@ -216,6 +216,7 @@ services:
     hostname: cuup_co
     entrypoint: [""]
     command: ["sleep", "infinity"]
+    cpuset: "${CO_HOST_CPUS:-0-3}"   # housekeeping CPUs: the holder only sleeps
     # the image's healthcheck looks for the CU-UP process, which runs in cuup_co
     healthcheck:
       disable: true

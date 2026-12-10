@@ -9,7 +9,8 @@
 #
 # MODE=reloc: the same ping measurement around an E1 CU-UP relocation instead
 # (reloc-ctl "Relocate now", POST /now), for the comparison. TARGET= the CU-UP ID
-# to move to (default: the other one, 3585 <-> 3586), RELOC_UE= the CU-CP UE id (default: the one reloc-ctl shows as served).
+# to move to (default: the other one, 3585 <-> 3586), RELOC_UE= the CU-CP UE id (default: the one reloc-ctl shows as served),
+# CUR= the CU-UP serving it now (testbed-ctl.sh takes UE and CU-UP from the CU-CP log).
 # Every run appends one line to ../results/data/runs.csv (DFS/results/data).
 set -u
 cd "$(dirname "$0")"
@@ -58,7 +59,7 @@ if [ "$MODE" = reloc ]; then
   # current CU-UP: the target of the newest completed relocation if that is newer
   # than reloc-ctl's "serving" (which needs DL volume in the CU-UP KPM and stays
   # put with ping-only traffic: DRB.PdcpSduVolumeDL rounds to 0)
-  cur=$(echo "$st" | python3 -c '
+  cur=${CUR:-$(echo "$st" | python3 -c '
 import sys, json
 d = json.load(sys.stdin)
 sv = (d.get("serving") or [{}])[0]
@@ -66,7 +67,7 @@ best = (sv.get("since") or 0, sv.get("cuup"))
 for r in d.get("runs") or []:
     if r.get("complete") and r.get("to_cuup") and r["complete"] > best[0]:
         best = (r["complete"], r["to_cuup"])
-print(best[1] or "")' 2>/dev/null)
+print(best[1] or "")' 2>/dev/null)}
   TARGET=${TARGET:-$([ "$cur" = 3585 ] && echo 3586 || echo 3585)}
   # the CU-CP UE id changes with every attach: take the served UE from reloc-ctl
   RELOC_UE=${RELOC_UE:-$(echo "$st" | python3 -c 'import sys,json; s=json.load(sys.stdin).get("serving") or []; print(s[0]["ue"] if s else 1)' 2>/dev/null || echo 1)}

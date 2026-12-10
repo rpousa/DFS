@@ -375,6 +375,7 @@ services:
     hostname: cuup_co
     entrypoint: [""]
     command: ["sleep", "infinity"]
+    cpuset: "${EDGE_HOST_CPUS:-0-2}"   # housekeeping CPUs, off the DU (it sat on 3)
     # the image's healthcheck looks for the CU-UP process, which runs in cuup_co
     healthcheck:
       disable: true

@@ -201,10 +201,31 @@ on_int() {
 ue_ok() { R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null 2>&1"; }
 
 CAMP=""; IDX=0; LOAD=""; SETTLE=20
+# "UE CUUP": the newest UE and the CU-UP serving it, from the CU-CP's own log. reloc-ctl's
+# "serving" needs DL volume in the CU-UP KPM, so after a fresh deploy (ping-only traffic)
+# it is empty and cr-test would ask for a move to the CU-UP the UE is already on.
+cucp_serving() {
+  docker logs cucp 2>&1 | awk '
+    /Accepting new CU-UP ID/        { s = $0; sub(/.*CU-UP ID /, "", s); c = s + 0; sub(/.*assoc_id /, "", s); id[s + 0] = c; next }
+    /rebound to returning CU-UP ID/ { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*CU-UP ID /, "", s); cur[u] = s + 0; last = u; next }
+    /is already served by CU-UP ID/ { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*CU-UP ID /, "", s); cur[u] = s + 0; last = u; next }
+    /using CU-UP assoc_id/          { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*assoc_id /, "", s); if ((s + 0) in id) cur[u] = id[s + 0]; last = u; next }
+    /CU-UP binding assoc_id/        { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*=> /, "", s); if ((s + 0) in id) cur[u] = id[s + 0]; last = u; next }
+    END { if (last != "" && cur[last] != "") print last, cur[last] }'
+}
+
 run_one() {
   local m=$1 cmd dur where
   case $m in
-    reloc) cmd="MODE=reloc ./cr-test.sh"; dur=100 ;;
+    reloc) cmd="MODE=reloc ./cr-test.sh"; dur=100
+           local sv; sv=$(cucp_serving)
+           if [ -n "$sv" ]; then
+             local ue cu tgt=3585; read -r ue cu <<< "$sv"; [ "$cu" = 3585 ] && tgt=3586
+             cmd="RELOC_UE=$ue CUR=$cu TARGET=$tgt MODE=reloc ./cr-test.sh"
+             say "CU-CP log: UE $ue is on CU-UP $cu, relocating to $tgt"
+           else
+             say "CU-CP log: serving CU-UP not found, cr-test asks reloc-ctl"
+           fi ;;
     cr)    cmd="./cr-test.sh";            dur=30 ;;
     mig)   cmd="./cr-migrate.sh";         dur=35 ;;
     back)  cmd="./cr-migrate.sh back";    dur=35 ;;
