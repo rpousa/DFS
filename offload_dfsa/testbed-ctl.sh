@@ -25,6 +25,8 @@
 #                 stops ~1 s), with the SMF's log; DFS/results/data/upf_restore_<date> on the centraloffice
 #   tun-probe     can CRIU restore a process holding a tun device in the holder layout? Two
 #                 throw-away containers on the centraloffice, testbed untouched; tun_probe_<date>
+#   criu-tun [--install|--status|--uninstall]   build CRIU 4.3 with the tun fix (criu_tun/)
+#                 on the centraloffice and the edge, self-test it; --install puts it in /usr/local/sbin
 # Stacks started from another folder (another compose project, e.g. the old
 # distributed_deployment_usrp) are brought down too: compose-down.sh.
 #
@@ -367,5 +369,7 @@ case "${1:-}" in
   upf-restore) upf_restore ;;
   tun-probe) need_access; R "$CO" "bash step0b_upf_criu/tun-probe.sh"; rc=$?
              R "$CO" "d=\$(ls -d $RES/tun_probe_* 2>/dev/null | tail -1); [ -n \"\$d\" ] && touch \"\$d/DONE\""; exit $rc ;;
-  *) sed -n 2,39p "$HERE/${0##*/}"; exit 1 ;;
+  criu-tun) shift; need_access; rc=0
+            for h in "$CO" "$EDGE"; do say "== $h"; R "$h" "bash criu_tun/build-criu.sh $*" || rc=1; done; exit $rc ;;
+  *) sed -n 2,41p "$HERE/${0##*/}"; exit 1 ;;
 esac

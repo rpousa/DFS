@@ -12,7 +12,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 |---|---|---|---|
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
-| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) **restore failed** 10 Dec (likely the tun device); `tun-probe` next |
+| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) restore failed on the tun device (a CRIU limitation); **CRIU fix** in `criu_tun/`, install and rerun next |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
@@ -128,9 +128,21 @@ bash testbed.sh upf-restore                   # PC (or ./testbed-ctl.sh upf-rest
 - CRIU's own log was not kept (no `log-file` in `/etc/criu/runc.conf`). Likely cause: the tun device. CRIU restores a tun file by finding its tun link among the links of the network namespace it restored; Docker's namespace is external (the holder's), so CRIU restores no links and probably finds no `tun0`. To be confirmed with the log.
 - **The SMF drops a silent UPF after ~25 s** (PFCP heartbeat every 10 s, 2 retries: 15:10:08 "remove the association with this UPF") and associates only at its own start (`start_upf_association` in `smf_app.cpp`). A new `upf_co` alone therefore brings no sessions back: the recovery needs a redeploy. Conversely, a restore within a few seconds stays well inside that window.
 
+**tun-probe (15:48): both variants fail**, A (the probe creates its tun) and B (a persistent tun owned by the holder), with the same `criu failed: type RESTORE errno 0`. So the cause is the tun device and not the UPF, and a persistent tun does not avoid it.
+
+**Cause, confirmed outside Docker.** `criu_tun/tun-selftest.sh` reproduces it with stock CRIU 4.3 and an external network namespace: `Error (criu/tun.c:391): tun: No tun device for file tun0`. CRIU restores a tun file only by finding the tun link it re-created from a namespace it dumped itself. Docker's namespace is external, so there is no such link, not even for a persistent device.
+
+**Fix: [`criu_tun/`](criu_tun/README.md),** a patch to CRIU 4.3 (`tun.c`, `tun.proto`, about 90 lines).
+- At dump it saves the device's flags, vnet header size and send buffer with the tun file.
+- At restore, for an external namespace, it re-attaches by name with `TUNSETIFF`: to the persistent device if it is still there, otherwise to a new one.
+- Self-test: stock CRIU fails A and B; the patched one passes both, 16 out of 16 runs. Images and namespaces that CRIU dumps itself behave as before.
+- CRIU cannot know a re-created tun's addresses and routes, so `upf-restore-test.sh` now puts them back right after the restore (from its record made before the checkpoint) and reports how long that took.
+
 **Next:**
-1. On the centraloffice and the edge, keep CRIU's log: `echo 'log-file /var/log/criu-runc.log' | sudo tee -a /etc/criu/runc.conf` (`upf-restore` now refuses to run without it).
-2. `bash testbed.sh tun-probe`: two throw-away containers from the UPF image in the holder layout (testbed untouched). A: the probe creates its tun as the UPF does; B: the holder creates a persistent tun and the probe attaches to it. Checkpoint + restore of each, with CRIU's log. Tells whether the tun is the cause and whether a persistent tun in the holder avoids it.
+1. `bash testbed.sh criu-tun`: builds the patched CRIU on the centraloffice and the edge (apt build dependencies, CPUs 0-1, nice 19) and self-tests stock and patched.
+2. `bash testbed.sh criu-tun --install`: installs it as `/usr/local/sbin/criu`, which runc uses. The packaged one stays; `--uninstall` reverts.
+3. `bash testbed.sh tun-probe`: both variants should pass through Docker now.
+4. `bash testbed.sh upf-restore`.
 
 ## Switching the testbed to this folder
 

@@ -8,6 +8,7 @@
 #   bash testbed.sh run cr | reloc | mig | back
 #   bash testbed.sh campaign -n 3 [-s "reloc cr mig back"] [--load 50M] [--settle 20]
 #   bash testbed.sh checks [--uplink] | upf-dump | upf-restore | tun-probe    offload_dfsa steps 0, 0b
+#   bash testbed.sh criu-tun [--install|--status|--uninstall]    CRIU with the tun fix (criu_tun/)
 #   bash testbed.sh --detach campaign -n 10
 #        starts it on the core in the background: closing MobaXterm or losing the VPN does
 #        not stop it. Its log is followed here (Ctrl-C only stops following); the results

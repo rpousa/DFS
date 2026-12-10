@@ -1,0 +1,171 @@
+From 6f2fd04ac2e57153a6df8ff62a9c2edc8a919b6d Mon Sep 17 00:00:00 2001
+From: Ricardo Pousa <noreply@example.com>
+Date: Thu, 10 Dec 2026 16:01:55 +0100
+Subject: [PATCH] tun: restore tun files in an external net namespace
+
+A tun device that lives in a network namespace CRIU does not dump (an
+external one, --external net[...]) has no link entry in the images, so
+tunfile_open() cannot find a tun_link for it and restore fails with
+"No tun device for file <name>". This is the case for every container
+that uses tun when it is restored by runc into an existing network
+namespace (Docker always does that; e.g. a 5G UPF that creates tun0).
+
+Save the device's flags, vnet header size and send buffer in the
+tunfile entry at dump. On restore, if no tun_link is found and the
+file's net namespace is external, attach the file to the device by name
+with TUNSETIFF and those flags: this re-attaches to a device that still
+exists (a persistent one) or creates it again, as the application did.
+Addresses and routes of a re-created device are not known to CRIU and
+are left to whoever owns the namespace.
+---
+ criu/tun.c       | 84 +++++++++++++++++++++++++++++++++++++++++++++++-
+ images/tun.proto |  9 ++++++
+ 2 files changed, 92 insertions(+), 1 deletion(-)
+
+diff --git a/criu/tun.c b/criu/tun.c
+index 9d66f99..4e68f78 100644
+--- a/criu/tun.c
++++ b/criu/tun.c
+@@ -55,6 +55,18 @@
+ #define TUNGETFILTER _IOR('T', 219, struct sock_fprog)
+ #endif
+ 
++#ifndef IFF_NAPI
++#define IFF_NAPI 0x0010
++#endif
++
++#ifndef IFF_NAPI_FRAGS
++#define IFF_NAPI_FRAGS 0x0020
++#endif
++
++/* Flags TUNSETIFF takes to create or attach to a device the way it was */
++#define TUN_EXT_NETNS_FLAGS \
++	(IFF_TUN | IFF_TAP | IFF_NO_PI | IFF_ONE_QUEUE | IFF_VNET_HDR | IFF_MULTI_QUEUE | IFF_NAPI | IFF_NAPI_FRAGS)
++
+ #define TUN_DEV_GEN_PATH "/dev/net/tun"
+ 
+ int check_tun_cr(int no_tun_err)
+@@ -301,6 +313,7 @@ static int dump_tunfile(int lfd, u32 id, const struct fd_parms *p)
+ 	TunfileEntry tfe = TUNFILE_ENTRY__INIT;
+ 	struct ns_id *ns;
+ 	struct ifreq ifr;
++	struct tun_link *tl;
+ 
+ 	if (!(root_ns_mask & CLONE_NEWNET)) {
+ 		pr_err("Net namespace is required to dump tun link\n");
+@@ -343,8 +356,17 @@ static int dump_tunfile(int lfd, u32 id, const struct fd_parms *p)
+ 			tfe.detached = true;
+ 		}
+ 
+-		if (dump_tun_link_fd(lfd, tfe.netdev, tfe.ns_id, ifr.ifr_flags) == NULL)
++		tl = dump_tun_link_fd(lfd, tfe.netdev, tfe.ns_id, ifr.ifr_flags);
++		if (tl == NULL)
+ 			return -1;
++
++		/* for a device in an external net namespace, see tunfile_open() */
++		tfe.has_flags = true;
++		tfe.flags = ifr.ifr_flags;
++		tfe.has_vnethdr = true;
++		tfe.vnethdr = tl->dmp.vnethdr;
++		tfe.has_sndbuf = true;
++		tfe.sndbuf = tl->dmp.sndbuf;
+ 	}
+ 
+ 	fe.type = FD_TYPES__TUNF;
+@@ -365,6 +387,61 @@ struct tunfile_info {
+ 	TunfileEntry *tfe;
+ };
+ 
++static bool tun_netns_external(unsigned int ns_id)
++{
++	struct ns_id *ns;
++
++	ns = ns_id ? lookup_ns_by_id(ns_id, &net_ns_desc) : net_get_root_ns();
++	return ns && ns->ext_key;
++}
++
++/*
++ * A tun device in a network namespace that was not dumped (an external
++ * one, e.g. a container that joins another container's netns, which is
++ * how Docker and runc restore a container into an existing namespace)
++ * has no link entry in the images, so there is no tun_link to re-create
++ * it from. Attach the file to the device by name with the flags saved
++ * with the file: TUNSETIFF attaches to the device if it still exists (a
++ * persistent one) or creates it, like the application did. The new
++ * device has no addresses or routes: whoever owns the namespace has to
++ * put them back after the restore.
++ */
++static int tunfile_attach_ext_netns(int fd, TunfileEntry *tfe)
++{
++	struct ifreq ifr;
++
++	memset(&ifr, 0, sizeof(ifr));
++	__strlcpy(ifr.ifr_name, tfe->netdev, sizeof(ifr.ifr_name));
++	ifr.ifr_flags = tfe->flags & TUN_EXT_NETNS_FLAGS;
++
++	pr_info("%s is in an external net namespace, attaching with flags %#x\n", tfe->netdev, ifr.ifr_flags);
++	if (ioctl(fd, TUNSETIFF, &ifr) < 0) {
++		pr_perror("Can't attach tunfile to %s in the external net namespace", tfe->netdev);
++		return -1;
++	}
++
++	if (tfe->has_vnethdr && ioctl(fd, TUNSETVNETHDRSZ, &tfe->vnethdr) < 0) {
++		pr_perror("Can't restore vnethdr size of %s", tfe->netdev);
++		return -1;
++	}
++
++	if (tfe->has_sndbuf && ioctl(fd, TUNSETSNDBUF, &tfe->sndbuf) < 0) {
++		pr_perror("Can't restore sndbuf of %s", tfe->netdev);
++		return -1;
++	}
++
++	if (tfe->has_detached && tfe->detached) {
++		pr_info("Detaching from %s queue\n", tfe->netdev);
++		ifr.ifr_flags = IFF_DETACH_QUEUE;
++		if (ioctl(fd, TUNSETQUEUE, &ifr) < 0) {
++			pr_perror("Can't detach queue");
++			return -1;
++		}
++	}
++
++	return 0;
++}
++
+ static int tunfile_open(struct file_desc *d, int *new_fd)
+ {
+ 	int fd, ns_id;
+@@ -387,6 +464,11 @@ static int tunfile_open(struct file_desc *d, int *new_fd)
+ 		goto ok;
+ 
+ 	tl = find_tun_link(ti->tfe->netdev, ns_id);
++	if (!tl && ti->tfe->has_flags && tun_netns_external(ns_id)) {
++		if (tunfile_attach_ext_netns(fd, ti->tfe))
++			goto err;
++		goto ok;
++	}
+ 	if (!tl) {
+ 		pr_err("No tun device for file %s\n", ti->tfe->netdev);
+ 		goto err;
+diff --git a/images/tun.proto b/images/tun.proto
+index ad61037..fd69444 100644
+--- a/images/tun.proto
++++ b/images/tun.proto
+@@ -9,6 +9,15 @@ message tunfile_entry {
+ 	optional string		netdev		= 2;
+ 	optional bool		detached	= 3;
+ 	optional uint32		ns_id		= 4;
++	/*
++	 * The device's flags, vnet header size and send buffer, saved with
++	 * the file: a tun device in an external network namespace has no
++	 * link entry in the images (the namespace is not dumped), so these
++	 * are all restore has to re-attach the file to it.
++	 */
++	optional uint32		flags		= 5 [(criu).hex = true];
++	optional uint32		vnethdr		= 6;
++	optional uint32		sndbuf		= 7;
+ };
+ 
+ message tun_link_entry {
+-- 
+2.43.0
+

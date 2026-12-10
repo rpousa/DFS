@@ -58,7 +58,7 @@ Or all at once from the core: `./testbed-ctl.sh up`. From your PC: `bash testbed
 | Script | Where | What |
 |---|---|---|
 | `ssh-setup.sh [--sudo]` | core, once | key login core → centraloffice/edge and centraloffice → edge; `--sudo`: passwordless sudo on all three |
-| `testbed-ctl.sh` | core | `up`/`deploy [--pull] [--fresh] [--no-reboot]`, `down`, `status`, `diag`, `stop`, `run MODE`, `campaign [-n N] [-s "reloc cr mig back"] [--load RATE]`, `checks [--uplink]`, `upf-dump`, `upf-restore` |
+| `testbed-ctl.sh` | core | `up`/`deploy [--pull] [--fresh] [--no-reboot]`, `down`, `status`, `diag`, `stop`, `run MODE`, `campaign [-n N] [-s "reloc cr mig back"] [--load RATE]`, `checks [--uplink]`, `upf-dump`, `upf-restore`, `tun-probe`, `criu-tun [--install]` |
 | `testbed.sh` | your PC | runs any `testbed-ctl.sh` command on the core (`--detach` for long campaigns), then copies the results with `../results/fetch-results.sh` |
 | `testbed-hosts.env` | all | users, addresses and repo path of the three machines |
 | `testbed-hosts.local.env` | your PC, not in git | `PC_CORE_HOST=` how your PC reaches the core (e.g. its Tailscale address) |
@@ -97,4 +97,5 @@ Everything they produce goes to `../results/data/`.
 | `fix-sctp-routing.sh`, `fix-udp-routing.sh`, `f1u-routes.sh`, `topology.yaml`, `discover-udp-endpoints.sh` | cross-host SCTP and UDP routing (DNAT) |
 | `stop.sh` | stop a machine's stack and clean its nftables rules |
 | `compose-down.sh FILE [--profile P]` | `docker compose down` for FILE, also for the stack when it was started from another folder; `--check` only tells |
+| `criu_tun/` | CRIU 4.3 with a fix that lets it restore a tun device in an external network namespace (the UPF's `tun0` in the holder layout): patch, build/install script, self-test |
 | `obs-agents.sh` | start `cadvisor` and `node_exporter` on `OBS_CPUS`, keeping existing ones; run by the deploy scripts |

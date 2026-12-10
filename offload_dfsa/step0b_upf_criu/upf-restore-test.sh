@@ -9,10 +9,11 @@
 #
 # The netns, and with it the UPF's interfaces, addresses and published ports, stays with
 # the holder. The UPF's tun device does not: it belongs to the UPF process, disappears
-# when the process stops, and CRIU recreates it on restore, possibly without its address
-# and routes. So the UPF's links, addresses and routes are recorded before and compared
-# after; if eMBB does not pass after the restore and the tun's settings are missing, they
-# are put back (REPAIR=0 skips that) and that is reported separately.
+# when the process stops. Stock CRIU then cannot restore it at all ("No tun device for
+# file tun0": it looks for the device among the links of a namespace it did not dump);
+# CRIU with the fix in ../criu_tun re-creates it, but without addresses and routes. So the
+# UPF's links, addresses and routes are recorded before, and whatever the restored tun
+# lacks is put back right after the restore (REPAIR=0 skips that) and reported.
 #
 # Measures, with 100 pings/s on eMBB through upf_co: checkpoint and restore time, frozen
 # time, checkpoint size, ping gap and loss, the UPF's PID inside its namespace, its links
@@ -87,18 +88,18 @@ else
   [ "$(docker inspect -f '{{.State.Running}}' "$CT")" = true ] || docker start "$CT" >> "$OUT/restore.txt" 2>&1
 fi
 t2=$(now)
-sleep 2
 netsnap > "$OUT/net_after_restore.txt"
-after=$(pings_ok); after=${after:-0}
 
 # ---- the tun's address and routes, if the restore lost them ----
+# A CRIU with the external-netns tun fix (../criu_tun) re-creates the UPF's tun0 but cannot
+# know its addresses and routes (the namespace is not in the checkpoint): put them back
+# right away, from the record made before the checkpoint.
 repaired=no; t_rep=""
 missing=$(diff <(grep -E "^  (tun|.* dev tun)" "$OUT/net_before.txt" | grep -v "^  tun.* \(UP\|UNKNOWN\|DOWN\)" ) \
                <(grep -E "^  (tun|.* dev tun)" "$OUT/net_after_restore.txt" | grep -v "^  tun.* \(UP\|UNKNOWN\|DOWN\)") | grep '^<' | cut -c3-)
-if [ $rc_rest = 0 ] && [ "$after" -lt 3 ] && [ -n "$TUNS" ] && [ "${REPAIR:-1}" = 1 ]; then
+if [ "$rc_rest" = 0 ] && [ -n "$missing" ] && [ -n "$TUNS" ] && [ "${REPAIR:-1}" = 1 ]; then
   pid2=$(docker inspect -f '{{.State.Pid}}' "$CT")
-  say "eMBB does not pass after the restore: putting the tun settings back"
-  tr0=$(now)
+  say "the restored tun has lost its settings: putting them back"
   { for d in $TUNS; do
       echo "+ ip link set $d up"; sudo -n nsenter -t "$pid2" -n ip link set "$d" up 2>&1
       grep -E "^  $d inet" "$OUT/net_before.txt" | while read -r dev fam addr; do
@@ -107,9 +108,11 @@ if [ $rc_rest = 0 ] && [ "$after" -lt 3 ] && [ -n "$TUNS" ] && [ "${REPAIR:-1}" 
     sed -n '/^routes:/,/^tun details/p' "$OUT/net_before.txt" | grep ' dev tun' | sed 's/^  //' | while read -r r; do
       echo "+ ip route replace $r"; sudo -n nsenter -t "$pid2" -n ip route replace $r 2>&1; done
   } > "$OUT/repair.txt"
-  t_rep=$(dt "$tr0" "$(now)"); repaired=yes
-  after=$(pings_ok); after=${after:-0}
+  t_rep=$(dt "$t2" "$(now)"); repaired=yes
+  netsnap > "$OUT/net_after_repair.txt"
 fi
+sleep 1
+after=$(pings_ok); after=${after:-0}
 sleep 8                              # ping on, past a PFCP heartbeat or two
 t_end=$(now); docker exec ue_0 pkill -INT -f "ping -D -i 0.01" 2>/dev/null; wait $PING 2>/dev/null
 netsnap > "$OUT/net_after.txt"
@@ -135,12 +138,12 @@ verdict="restore OK"
 [ $rc_dump = 0 ] && [ "$rc_rest" != 0 ] && verdict="restore FAILED (rc $rc_rest)"
 [ "$state" != running ] && verdict="$verdict; $CT is ${state:-gone}"
 [ "$after" -lt 3 ] && verdict="$verdict; eMBB does NOT pass"
-[ "$after" -ge 3 ] && [ $repaired = yes ] && verdict="$verdict, but only after putting the tun settings back"
+[ "$after" -ge 3 ] && [ $repaired = yes ] && verdict="$verdict, with the tun's addresses and routes put back"
 {
   echo "container      $CT  state ${state:-gone}  (netns of ${nm#container:})"
   echo "checkpoint     rc $rc_dump  $(dt "$t0" "$t1") s   ${size:-?} MB"
   echo "restore        rc $rc_rest  $(dt "$t1" "$t2") s   frozen (checkpoint start -> restored) $(dt "$t0" "$t2") s"
-  [ $repaired = yes ] && echo "tun repair     ${t_rep} s   (repair.txt)"
+  [ $repaired = yes ] && echo "tun repair     done ${t_rep} s after the restore   (repair.txt)"
   echo "ping gap       $gap s   (sent ${sent:-?}, replies $recv, lost $(( ${sent:-$recv} - recv )))   at 100/s on eMBB"
   echo "since last reply $(dt "${last:-$t0}" "$t_end") s at the end (> ~1 s: eMBB never came back; the gap above is then between replies only)"
   echo "after          $after/5 pings through $CT"
