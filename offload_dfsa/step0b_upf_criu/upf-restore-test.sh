@@ -9,7 +9,8 @@
 #
 # The netns, and with it the UPF's interfaces, addresses and published ports, stays with
 # the holder. The UPF's tun device does not: it belongs to the UPF process, disappears
-# when the process stops. Stock CRIU then cannot restore it at all ("No tun device for
+# when the process stops, unless it is persistent (the OAI UPF's tun0 is: "persist on", so it
+# stays in the holder's netns with its address and routes). Stock CRIU cannot restore it at all ("No tun device for
 # file tun0": it looks for the device among the links of a namespace it did not dump);
 # CRIU with the fix in ../criu_tun re-creates it, but without addresses and routes. So the
 # UPF's links, addresses and routes are recorded before, and whatever the restored tun

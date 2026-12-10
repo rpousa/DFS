@@ -12,7 +12,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 |---|---|---|---|
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
-| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) restore failed on the tun device (a CRIU limitation); **CRIU fix** in `criu_tun/`, install and rerun next |
+| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) **done** 10 Dec with the CRIU fix in `criu_tun/`: frozen 1.25 s, eMBB gap 1.20 s, PFCP association kept |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
@@ -138,11 +138,22 @@ bash testbed.sh upf-restore                   # PC (or ./testbed-ctl.sh upf-rest
 - Self-test: stock CRIU fails A and B; the patched one passes both, 16 out of 16 runs. Images and namespaces that CRIU dumps itself behave as before.
 - CRIU cannot know a re-created tun's addresses and routes, so `upf-restore-test.sh` now puts them back right after the restore (from its record made before the checkpoint) and reports how long that took.
 
-**Next:**
-1. `bash testbed.sh criu-tun`: builds the patched CRIU on the centraloffice and the edge (apt build dependencies, CPUs 0-1, nice 19) and self-tests stock and patched.
-2. `bash testbed.sh criu-tun --install`: installs it as `/usr/local/sbin/criu`, which runc uses. The packaged one stays; `--uninstall` reverts.
-3. `bash testbed.sh tun-probe`: both variants should pass through Docker now.
-4. `bash testbed.sh upf-restore`.
+**With the patched CRIU (16:35-16:47): the UPF restore works.**
+- `criu-tun` on the centraloffice and the edge: stock fails A and B ("No tun device for file tun0"), patched passes both; installed as `/usr/local/sbin/criu`, which runc uses (containerd's PATH has `/usr/local/sbin` first).
+- `tun-probe` through Docker: restore rc 0 for A and B. The probe then ended because its single long `sleep` returned on the restore (CRIU: "Restore finished successfully"); it sleeps in a loop now.
+- **`upf-restore`, 16:45:**
+
+  | | |
+  |---|---|
+  | checkpoint | 0.37 s, 4 MB |
+  | restore | 0.89 s (one containerd "already exists" retry included) |
+  | frozen, checkpoint start → restored | 1.25 s |
+  | eMBB ping gap | **1.20 s**, 91 of 1802 lost; replies back 14 ms before the restore call returned |
+  | eMBB after | 5/5; UPF processes `sh`, `oai_upf` back |
+  | PFCP | the SMF's heartbeats to all three UPFs carried on, no timeout: **the association survived** |
+  | tun0 | **nothing to repair**: the OAI UPF's tun0 is persistent (`persist on`), so it stayed in the holder's netns with 12.1.1.1/24 and the routes to 12/13/14.1.1.0/24, and CRIU re-attached the UPF to it (`tun0 is in an external net namespace, attaching with flags 0x1001`) |
+
+**Exit test met.** The UPF can be checkpointed and restored on the same host with the patched CRIU, in about the time of the CU-UP alone (1.16 s, 11 MB). For moving it across hosts (step 2), the target has no tun0: CRIU then creates it again without addresses; the target's holder should create the persistent tun0 with the UPF's address and routes beforehand (the self-test's case B), so nothing is left to repair.
 
 ## Switching the testbed to this folder
 

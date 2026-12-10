@@ -8,6 +8,8 @@
 #   A  the probe creates tunprobe0 itself (the UPF's case)
 #   B  the holder creates a persistent tunprobe0 first, the probe attaches to it
 # For each: checkpoint rc, restore rc, CRIU's error lines, the tun device after.
+# (The probe sleeps in a loop: a single long sleep returns when the restore interrupts it,
+# and the probe would end right after a successful restore.)
 # CRIU's full log needs "log-file /var/log/criu-runc.log" in /etc/criu/runc.conf.
 # Results: DFS/results/data/tun_probe_<time>/
 set -u
@@ -16,7 +18,7 @@ IMG=${IMG:-upf_1:comnetsemu}
 OUT="$DFS/results/data/tun_probe_$(date +%Y%m%d_%H%M%S)"; mkdir -p "$OUT"
 CRLOG=/var/log/criu-runc.log
 say() { echo "[tun-probe] $*"; }
-PERL='open(my $f, "+<", "/dev/net/tun") or die "open: $!"; my $ifr = pack("a16 s", "tunprobe0", 0x1001) . ("\0" x 22); ioctl($f, 0x400454ca, $ifr) or die "TUNSETIFF: $!"; $| = 1; print "tun up\n"; sleep(1 << 30);'
+PERL='open(my $f, "+<", "/dev/net/tun") or die "open: $!"; my $ifr = pack("a16 s", "tunprobe0", 0x1001) . ("\0" x 22); ioctl($f, 0x400454ca, $ifr) or die "TUNSETIFF: $!"; $| = 1; print "tun up\n"; sleep 1 while 1;'
 clean() { docker rm -f tunprobe tunprobe_net >/dev/null 2>&1; }
 
 sudo -n true 2>/dev/null || { say "needs passwordless sudo"; exit 1; }
