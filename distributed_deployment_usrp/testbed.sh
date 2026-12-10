@@ -1,7 +1,7 @@
 #!/bin/bash
 # testbed.sh - run testbed-ctl.sh on the core from this PC (MobaXterm "Shell" tab, or any
 # bash with ssh). Same commands as testbed-ctl.sh; after a campaign or a run the saved
-# results are copied here with fetch-results.sh.
+# results are copied here with ../results/fetch-results.sh.
 #
 #   bash testbed.sh status | diag | stop | down
 #   bash testbed.sh deploy [--pull] [--fresh] [--no-reboot]      (or "up")
@@ -10,11 +10,11 @@
 #   bash testbed.sh --detach campaign -n 10
 #        starts it on the core in the background: closing MobaXterm or losing the VPN does
 #        not stop it. Its log is followed here (Ctrl-C only stops following); the results
-#        are copied when it ends, or later with: bash fetch-results.sh --wait
+#        are copied when it ends, or later with: bash ../results/fetch-results.sh --wait
 #   --no-fetch   do not copy results afterwards
 #
-# Uses testbed-hosts.env / testbed-hosts.local.env (PC_CORE_HOST) like fetch-results.sh;
-# key login: bash fetch-results.sh --setup
+# Uses testbed-hosts.env / testbed-hosts.local.env (PC_CORE_HOST) like ../results/fetch-results.sh;
+# key login: bash ../results/fetch-results.sh --setup
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 say() { echo "[testbed.sh] $*"; }
@@ -44,14 +44,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -gt 0 ] || { sed -n '2,19p' "$0"; exit 1; }
-ARGS=$(printf '%q ' "$@")              # keeps quoted arguments (-s "cr mig") intact on the core
+ARGS=""                                # quoted for the core's shell, so -s "cr mig" stays one argument
+for a in "$@"; do
+  case $a in ''|*[!A-Za-z0-9_./:=,+@%-]*) a="'${a//\'/\'\\\'\'}'" ;; esac
+  ARGS="$ARGS $a"
+done
 case $1 in campaign|run) RESULTS=1 ;; *) RESULTS=0 ;; esac
 
+say "on the core: ./testbed-ctl.sh$ARGS"
 if [ $DETACH = 1 ]; then
   ts=$(date +%Y%m%d_%H%M%S); log="logs/testbed/ctl_$ts.log"
   pid=$(ssh "${OPT[@]}" -o BatchMode=yes "$CORE" \
-    "cd $TB_DFS && mkdir -p logs/testbed && { nohup setsid -w ./testbed-ctl.sh $ARGS > $log 2>&1 < /dev/null & echo \$!; }" | tr -d '\r') \
-    || die "could not start it on the core ($CORE): bash fetch-results.sh --setup"
+    "cd $TB_DFS && mkdir -p logs/testbed && { nohup setsid -w ./testbed-ctl.sh$ARGS > $log 2>&1 < /dev/null & echo \$!; }" | tr -d '\r') \
+    || die "could not start it on the core ($CORE): bash ../results/fetch-results.sh --setup"
   [ -n "$pid" ] || die "no pid back from the core"
   say "running on the core in the background (pid $pid), log: $TB_DFS/$log"
   say "following the log; Ctrl-C stops following only"
@@ -59,16 +64,16 @@ if [ $DETACH = 1 ]; then
   ssh "${OPT[@]}" "$CORE" "cd $TB_DFS && tail -n +1 -f --pid=$pid $log"
   trap - INT
   if ssh "${OPT[@]}" -o BatchMode=yes "$CORE" "kill -0 $pid 2>/dev/null"; then
-    say "still running on the core. Copy the results when it is done: bash fetch-results.sh --wait"
+    say "still running on the core. Copy the results when it is done: bash ../results/fetch-results.sh --wait"
     say "follow the log again: ssh $CORE tail -f $TB_DFS/$log"
     exit 0
   fi
 else
-  ssh -t "${OPT[@]}" "$CORE" "cd $TB_DFS && ./testbed-ctl.sh $ARGS"
+  ssh -t "${OPT[@]}" "$CORE" "cd $TB_DFS && ./testbed-ctl.sh$ARGS"
   rc=$?
   [ $rc = 0 ] || say "testbed-ctl.sh ended with exit $rc"
 fi
 
 if [ $RESULTS = 1 ] && [ $FETCH = 1 ]; then
-  bash "$HERE/fetch-results.sh"
+  bash "$HERE/../results/fetch-results.sh"
 fi

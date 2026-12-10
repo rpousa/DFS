@@ -12,7 +12,7 @@
 #        (a UE without traffic is recreated once before a run is skipped; UE_RECOVER=0 to skip that)
 #        repeats SEQUENCE (default "reloc reloc cr mig back") REPS times (3);
 #        every run is measured on all three hosts and collected on the
-#        CENTRALOFFICE in results/campaign_<date>/ (campaign.csv, one folder per run)
+#        CENTRALOFFICE in DFS/results/data/campaign_<date>/ (campaign.csv, one folder per run)
 #   run MODE      one measured run: reloc | cr | mig | back
 #   diag          why the UE has no traffic (ue_0, tunnels, cuup_co, logs)
 #   stop          kill leftover samplers, captures and extra pings (after a Ctrl-C)
@@ -36,6 +36,8 @@ R() { local h=$1; shift; $SSH "$h" "cd $TB_DFS || exit 1; $*"; }
 say() { echo "[testbed] $*"; }
 [ "$(id -u)" = 0 ] && { echo "[testbed] run it as your user, not with sudo (the keys and sudo -n are set up for the user)"; exit 1; }
 LOGS=$HERE/logs/testbed; mkdir -p "$LOGS" 2>/dev/null
+ANALYSIS=../results/cuup_results.py      # DFS/results, relative to this folder on every host
+RES=../results/data                       # DFS/results/data: campaigns (on the centraloffice)
 [ -w "$LOGS" ] || sudo -n chown -R "$(id -un):$(id -gn)" "$LOGS" 2>/dev/null
 
 need_access() {
@@ -195,8 +197,8 @@ run_one() {
     ue_ok || { say "skip $m: still no traffic"; return 2; }
     say "UE back: $(slice_pings)"
   fi
-  [ -z "$CAMP" ] && CAMP=campaign_$(date +%Y%m%d_%H%M%S) && R "$CO" "mkdir -p results/$CAMP"
-  IDX=$((IDX+1)); local RUN="results/$CAMP/$(printf %02d $IDX)_$m" tag="tb$(date +%H%M%S)"
+  [ -z "$CAMP" ] && CAMP=campaign_$(date +%Y%m%d_%H%M%S) && R "$CO" "mkdir -p $RES/$CAMP"
+  IDX=$((IDX+1)); local RUN="$RES/$CAMP/$(printf %02d $IDX)_$m" tag="tb$(date +%H%M%S)"
   R "$CO" "mkdir -p $RUN/samplers $RUN/core"
   local oco oed; oco=$(offset "$CO"); oed=$(offset "$EDGE")
   say "run $IDX: $m   (offsets co ${oco}s edge ${oed}s)"
@@ -227,7 +229,7 @@ run_one() {
   EXP_PID_FILE=$RUN/experiment.pid
   R "$CO" "tail -n +1 -f --pid=\$(cat $RUN/experiment.pid) $RUN/experiment.log" 2>&1 | tee "$LOGS/$tag.exp.log" | sed -u 's/^/    /'
   EXP_PID_FILE=
-  local exp; exp=$(grep -oE 'results/(cr|mig)_[A-Za-z0-9]+' "$LOGS/$tag.exp.log" | tail -1)
+  local exp; exp=$(grep -oE '[^ ]*results/data/(cr|mig)_[A-Za-z0-9]+' "$LOGS/$tag.exp.log" | tail -1)
   sleep 2
 
   # stop and collect
@@ -248,42 +250,23 @@ run_one() {
     echo "E2 $(sudo -n tcpdump -nn -r /tmp/$tag.flexric.pcap 2>/dev/null | grep -cE '\.36421[ :]')"
   } | R "$CO" "cat > $RUN/core/signalling.txt"
   printf '{"mode":"%s","tag":"%s","start":%s,"load":"%s","off":{"core":0,"co":%s,"edge":%s}}\n' "$m" "$tag" "$t0" "$LOAD" "$oco" "$oed" | R "$CO" "cat > $RUN/meta.json"
-  R "$CO" "python3 analyze-run.py $RUN results/$CAMP/campaign.csv" | sed 's/^/[testbed]   /'
+  R "$CO" "python3 $ANALYSIS analyze $RUN --csv $RES/$CAMP/campaign.csv" | sed 's/^/[testbed]   /'
   sudo -n rm -f /tmp/$tag.*; R "$CO" "sudo -n rm -f /tmp/$tag.*"; R "$EDGE" "sudo -n rm -f /tmp/$tag.*"
-}
-
-report() {
-  [ -n "$CAMP" ] || return 0
-  R "$CO" "test -s results/$CAMP/campaign.csv" || { say "no finished run in results/$CAMP"; return 0; }
-  R "$CO" "python3 - results/$CAMP/campaign.csv" <<'PY'
-import csv, sys, statistics as st
-rows = list(csv.DictReader(open(sys.argv[1])))
-cols = ["embb_gap_s", "embb_lost", "urllc_gap_s", "miot_gap_s", "frozen_s", "procedure_ms", "checkpoint_mb",
-        "co_e_event_extra_j", "edge_e_event_extra_j", "core_e_event_extra_j", "co_net_tx_mb_full", "sig_E1"]
-f = lambda v: float(v) if v not in ("", None) else None
-print(f"{'mode':7}{'n':>3}  " + "  ".join(f"{c:>20}" for c in cols))
-for m in sorted({r["mode"] for r in rows}):
-    rs = [r for r in rows if r["mode"] == m]
-    cells = []
-    for c in cols:
-        v = [f(r.get(c)) for r in rs if f(r.get(c)) is not None]
-        cells.append(f"{st.mean(v):>12.3f} ±{(st.stdev(v) if len(v) > 1 else 0):>6.3f}" if v else f"{'-':>20}")
-    print(f"{m:7}{len(rs):>3}  " + "  ".join(cells))
-PY
 }
 
 finish() {        # the campaign's results are complete: summary, plots, then the DONE marker
   [ -n "$CAMP" ] || return 0
-  R "$CO" "test -s results/$CAMP/campaign.csv" || { say "no finished run in results/$CAMP: nothing saved (no DONE)"; return 0; }
-  say "summary (mean ± sd per mode):"; report
+  R "$CO" "test -s $RES/$CAMP/campaign.csv" || { say "no finished run in $RES/$CAMP: nothing saved (no DONE)"; return 0; }
+  say "summary (mean ± sd (runs) per mode):"
   if R "$CO" "python3 -c 'import matplotlib' 2>/dev/null"; then
-    R "$CO" "python3 plot-campaign.py results/$CAMP" >/dev/null 2>&1 && say "plots: results/$CAMP/plots/" || say "plot-campaign.py failed (the results are complete anyway)"
+    R "$CO" "python3 $ANALYSIS plot $RES/$CAMP" || say "plotting failed (the results are complete anyway)"
   else
+    R "$CO" "python3 $ANALYSIS summary $RES/$CAMP --out $RES/$CAMP/plots"
     say "plots skipped: matplotlib missing on the centraloffice (sudo apt install -y python3-matplotlib)"
   fi
-  # fetch-results.ps1 (on your PC) only copies campaigns that have this file
-  R "$CO" "printf 'finished %s\nruns %s\nfailed %s\n' \"\$(date -Is)\" \"\$(ls -d results/$CAMP/[0-9]*_* 2>/dev/null | grep -vc _failed)\" \"\$(ls -d results/$CAMP/*_failed 2>/dev/null | wc -l)\" > results/$CAMP/DONE"
-  say "saved: centraloffice:$TB_DFS/results/$CAMP (DONE written)"
+  # fetch-results.sh (on your PC) only copies campaigns that have this file
+  R "$CO" "printf 'finished %s\nruns %s\nfailed %s\n' \"\$(date -Is)\" \"\$(ls -d $RES/$CAMP/[0-9]*_* 2>/dev/null | grep -vc _failed)\" \"\$(ls -d $RES/$CAMP/*_failed 2>/dev/null | wc -l)\" > $RES/$CAMP/DONE"
+  say "saved: centraloffice:DFS/results/data/$CAMP (DONE written)"
 }
 
 campaign() {
@@ -291,10 +274,10 @@ campaign() {
   while [ $# -gt 0 ]; do case $1 in
     -n) n=$2; shift ;; -s) seq=$2; shift ;; --load) LOAD=$2; shift ;; --settle) SETTLE=$2; shift ;; esac; shift; done
   need_access
-  CAMP=campaign_$(date +%Y%m%d_%H%M%S); R "$CO" "mkdir -p results/$CAMP"
+  CAMP=campaign_$(date +%Y%m%d_%H%M%S); R "$CO" "mkdir -p $RES/$CAMP"
   printf '{"reps":%s,"sequence":"%s","load":"%s","settle":%s,"started":"%s","git":"%s"}\n' "$n" "$seq" "$LOAD" "$SETTLE" "$(date -Is)" "$(git rev-parse --short HEAD)" \
-    | R "$CO" "cat > results/$CAMP/campaign.json"
-  say "campaign $CAMP: $n x [$seq]${LOAD:+, load $LOAD}  -> centraloffice:$TB_DFS/results/$CAMP"
+    | R "$CO" "cat > $RES/$CAMP/campaign.json"
+  say "campaign $CAMP: $n x [$seq]${LOAD:+, load $LOAD}  -> centraloffice:DFS/results/data/$CAMP"
   for r in $(seq 1 "$n"); do
     for m in $seq; do
       run_one "$m"; rc=$?                     # 2 = the UE has no traffic; 1 = this mode failed or does not fit

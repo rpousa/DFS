@@ -14,8 +14,9 @@
 #
 # Measures, with 100 pings/s on eMBB through upf_co: dump result and time, checkpoint
 # size, the ping gap, whether the UPF still runs (same PID) and still forwards, CRIU's own
-# errors, and the UPF's sockets (established TCP connections, e.g. to the NRF, make a
-# plain dump fail: "Connected TCP socket ... --tcp-established").
+# errors, and what can stop a plain dump: established TCP connections ("Connected TCP
+# socket ... --tcp-established") and file locks ("Some file locks are hold ...
+# --file-locks"). Both are CRIU options, given to it through /etc/criu/runc.conf.
 # Results: DFS/results/data/upf_dump_<time>/ (summary.txt and the raw files).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); DFS=$(cd "$HERE/../.." && pwd)
@@ -39,10 +40,14 @@ PID=$(docker inspect -f '{{.State.Pid}}' "$CT"); ID=$(docker inspect -f '{{.Id}}
   echo "sockets (netns of $CT):"; sudo -n nsenter -t "$PID" -n ss -tuanpw 2>/dev/null | sed 's/^/  /'
   echo "tun devices:"; sudo -n nsenter -t "$PID" -n ip -br link 2>/dev/null | grep -i tun | sed 's/^/  /'
   echo "/etc/criu/runc.conf:"; sed 's/^/  /' /etc/criu/runc.conf 2>/dev/null || echo "  (none)"
+  echo "file locks:"; for p in $(cat "/sys/fs/cgroup/system.slice/docker-$ID.scope/cgroup.procs" 2>/dev/null); do   # keep last: read below
+    sudo -n lslocks -n -p "$p" -o COMMAND,PID,TYPE,MODE,PATH 2>/dev/null; done | sed 's/^/  /'
 } > "$OUT/before.txt"
 est=$(sudo -n nsenter -t "$PID" -n ss -tnH state established 2>/dev/null | wc -l)
 tcpopt=$(grep -qx 'tcp-established' /etc/criu/runc.conf 2>/dev/null && echo yes || echo no)
-say "$CT pid $PID: $est established TCP connection(s); tcp-established in runc.conf: $tcpopt"
+lockopt=$(grep -qx 'file-locks' /etc/criu/runc.conf 2>/dev/null && echo yes || echo no)
+locks=$(sed -n '/^file locks:/,$p' "$OUT/before.txt" | tail -n +2 | grep -c .)
+say "$CT pid $PID: $est established TCP connection(s), $locks file lock(s); runc.conf: tcp-established $tcpopt, file-locks $lockopt"
 
 # ---- ping eMBB through the UPF, dump, let it run on ----
 CRLOG=/var/log/criu-runc.log; crlog_off=$(sudo -n stat -c %s "$CRLOG" 2>/dev/null || echo 0)
@@ -78,6 +83,8 @@ verdict="dump OK"
   echo "ping gap       $gap s   (sent ${sent:-?}, replies $recv, lost $(( ${sent:-$recv} - recv )))   at 100/s on eMBB"
   echo "after          ${after:-0}/5 pings through $CT"
   echo "TCP            $est established connection(s) at the start; tcp-established in runc.conf: $tcpopt"
+  echo "file locks     $locks held at the start; file-locks in runc.conf: $lockopt"
+  sed -n '/^file locks:/,$p' "$OUT/before.txt" | tail -n +2 | head -5
   echo "checkpoint.txt $(head -c 400 "$OUT/checkpoint.txt" | tr '\n' ' ')"
   echo "criu errors:"; grep -E "Error|error|Unsupported|unsupported|Can't" "$OUT/criu-runc.log" 2>/dev/null | head -15 | sed 's/^/  /'
   echo "upf log since the dump (errors, PFCP, heartbeat):"
@@ -91,5 +98,9 @@ if [ "$state" != running ] || [ "${after:-0}" -lt 3 ]; then
 fi
 if grep -q "tcp-established\|Connected TCP socket" "$OUT/criu-runc.log" "$OUT/checkpoint.txt" 2>/dev/null && [ "$tcpopt" = no ]; then
   say "CRIU stopped at an established TCP connection: add the line 'tcp-established' to /etc/criu/runc.conf and run this again"
+fi
+if grep -q "file locks are hold\|--file-locks" "$OUT/criu-runc.log" "$OUT/checkpoint.txt" 2>/dev/null && [ "$lockopt" = no ]; then
+  say "CRIU stopped at file locks held by the UPF (listed above): add the line 'file-locks' to /etc/criu/runc.conf and run this again:"
+  say "  grep -qx file-locks /etc/criu/runc.conf || echo file-locks | sudo tee -a /etc/criu/runc.conf"
 fi
 say "files in $OUT"

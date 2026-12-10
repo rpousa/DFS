@@ -28,7 +28,7 @@ push() { curl -s --data-binary @- "$PGW/metrics/job/stress/slice/$1"; }
 run_slice() {
   local slice iface src ip port proto
   read slice iface src ip port proto <<< "$1"
-  local ts raw; ts=$(date +%s); raw="./results/${slice}_${ts}.log"
+  local ts raw; ts=$(date +%s); raw="$RESULTS/${slice}_${ts}.log"
   echo "[stress] $slice via $UE_CTR:$iface ($src) → $ip:$port ($proto)"
 
   docker exec "$UE_CTR" ip addr show "$iface" 2>/dev/null | grep -q "$src" \
@@ -96,7 +96,8 @@ EOF
   echo "[stress] $slice done — $raw"
 }
 
-mkdir -p ./results
+RESULTS=${RESULTS_DIR:-../results/data}/slice_stress   # DFS/results/data
+mkdir -p "$RESULTS"
 pids=()
 for row in "${MAP[@]}"; do
   [[ " $SLICES " == *" ${row%% *} "* ]] || continue

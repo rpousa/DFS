@@ -1,9 +1,10 @@
 #!/bin/bash
-# fetch-results.sh - copy finished testbed campaigns from the centraloffice to this PC.
+# fetch-results.sh - copy finished testbed campaigns from the centraloffice to this PC,
+# into DFS/results/data (the same layout as on the centraloffice).
 # For the MobaXterm local terminal ("Shell" tab); also works in any bash with ssh/scp
-# (Linux, WSL, Git Bash). Run it from this folder:  bash fetch-results.sh [options]
+# (Linux, WSL, Git Bash):  bash DFS/results/fetch-results.sh [options]
 #
-# A campaign counts as saved only when testbed-ctl.sh has written results/<campaign>/DONE
+# A campaign counts as saved only when testbed-ctl.sh has written results/data/<campaign>/DONE
 # on the centraloffice (after the summary and the plots). Interrupted campaigns have no
 # DONE and are never copied unless named with --name ... --force.
 #
@@ -13,14 +14,16 @@
 #   bash fetch-results.sh --list                   what is on the centraloffice, and what is here
 #   bash fetch-results.sh --name campaign_X --force   copy one campaign even without DONE
 #   bash fetch-results.sh --setup                  once: key login from this PC to the core
-#   --dest DIR        where the campaigns go (default: testbed-results/ next to this script, not in git)
+#   --dest DIR        where the campaigns go (default: data/ next to this script, not in git)
+#   --hosts DIR       folder with testbed-hosts.env (default ../distributed_deployment_usrp)
 #   --core-host ADDR  how THIS PC reaches the core (default PC_CORE_HOST from
 #                     testbed-hosts.local.env, else CORE_IP from testbed-hosts.env)
 #
 # The copy is staged on the core (/tmp/tbfetch): the core already has key login to the
 # centraloffice (ssh-setup.sh), so this PC only needs ssh to the core.
-# testbed-hosts.env keeps the LAN addresses (the core uses them); put this PC's way to the
-# core (e.g. the Tailscale address) in testbed-hosts.local.env: PC_CORE_HOST=100.64.0.81
+# Hosts: testbed-hosts.env of the deployment (LAN addresses, used by the core) and, for
+# this PC only, testbed-hosts.local.env next to it: PC_CORE_HOST=100.64.0.81 (e.g. Tailscale).
+# On the centraloffice the campaigns are in DFS/results/data (TB_RESULTS overrides).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 say() { echo "[fetch] $*"; }
@@ -37,13 +40,17 @@ readenv() {
     printf -v "$k" '%s' "$v"
   done < <(tr -d '\r' < "$1")
 }
-[ -f "$HERE/testbed-hosts.env" ] || die "no testbed-hosts.env next to this script"
-readenv "$HERE/testbed-hosts.env"; readenv "$HERE/testbed-hosts.local.env"
+HOSTS_DIR="$HERE/../distributed_deployment_usrp"
+for ((i = 1; i < $#; i++)); do [ "${!i}" = --hosts ] && { j=$((i + 1)); HOSTS_DIR=${!j}; }; done
+[ -f "$HOSTS_DIR/testbed-hosts.env" ] || die "no testbed-hosts.env in $HOSTS_DIR (--hosts DIR)"
+readenv "$HOSTS_DIR/testbed-hosts.env"; readenv "$HOSTS_DIR/testbed-hosts.local.env"
+case $TB_DFS in */*) TB_RESULTS=${TB_RESULTS:-${TB_DFS%/*}/results/data} ;; *) TB_RESULTS=${TB_RESULTS:-results/data} ;; esac
 
 RUN=""; WAIT=0; LIST=0; SETUP=0; NAME=""; FORCE=0; POLL=60
-DEST="$HERE/testbed-results"; CORE_HOST=${PC_CORE_HOST:-$CORE_IP}
+DEST="$HERE/data"; CORE_HOST=${PC_CORE_HOST:-$CORE_IP}
 while [ $# -gt 0 ]; do
   case $1 in
+    --hosts) shift ;;
     --run) RUN=${2:?}; shift ;;
     --wait) WAIT=1 ;;
     --poll) POLL=${2:?}; shift ;;
@@ -53,7 +60,7 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1 ;;
     --dest) DEST=${2:?}; shift ;;
     --core-host) CORE_HOST=${2:?}; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) die "unknown option $1 (--help)" ;;
   esac
   shift
@@ -62,12 +69,12 @@ CORE="$CORE_USER@$CORE_HOST"; CO="$CO_USER@$CO_IP"
 OPT=(-o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new)
 
 oncore() {                     # run a command on the core, non-interactive
-  ssh "${OPT[@]}" "$CORE" "$1" || die "ssh to the core ($CORE) failed: bash fetch-results.sh --setup"
+  ssh "${OPT[@]}" "$CORE" "$1" || die "ssh to the core ($CORE) failed: bash $0 --setup"
 }
 remote_campaigns() {           # $1 = 1: only saved (DONE) ones
   local t=""; [ "$1" = 1 ] && t='test -f $d/DONE &&'
   local out
-  out=$(oncore "ssh -o BatchMode=yes -o ConnectTimeout=8 $CO 'cd $TB_DFS/results 2>/dev/null || exit 0; for d in campaign_*; do test -d \$d && $t echo \$d; done; true'") || return 1
+  out=$(oncore "ssh -o BatchMode=yes -o ConnectTimeout=8 $CO 'cd $TB_RESULTS 2>/dev/null || exit 0; for d in campaign_*; do test -d \$d && $t echo \$d; done; true'") || return 1
   printf '%s\n' "$out" | tr -d '\r' | grep '^campaign_' || true
 }
 is_here() { [ -f "$DEST/$1/DONE" ]; }
@@ -76,7 +83,7 @@ fetch() {
   local n=$1
   mkdir -p "$DEST/.partial"; rm -rf "$DEST/.partial/$n"
   say "copying $n ..."
-  oncore "rm -rf /tmp/tbfetch/$n; mkdir -p /tmp/tbfetch && scp -q -r -o BatchMode=yes $CO:$TB_DFS/results/$n /tmp/tbfetch/"
+  oncore "rm -rf /tmp/tbfetch/$n; mkdir -p /tmp/tbfetch && scp -q -r -o BatchMode=yes $CO:$TB_RESULTS/$n /tmp/tbfetch/"
   scp -q -r "${OPT[@]}" "$CORE:/tmp/tbfetch/$n" "$DEST/.partial/"; local rc=$?
   oncore "rm -rf /tmp/tbfetch/$n"
   [ $rc = 0 ] || die "scp of $n from the core failed (exit $rc); nothing was moved into $DEST"

@@ -6,8 +6,8 @@ We work one step at a time; each step has an exit test before the next one start
 
 | Step | Folder | What | Status |
 |---|---|---|---|
-| 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | ready to run |
-| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) ready to run, (2) after (1) |
+| 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | ready to run, results pending |
+| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) ran 10 Dec: dump fails on **file locks**, UPF unharmed; rerun with `file-locks`. (2) after (1) |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
@@ -55,4 +55,19 @@ bash offload_dfsa/step0b_upf_criu/upf-dump-test.sh
 - **Established TCP connections** (e.g. the UPF's SBI connection to the NRF) stop a plain dump with "Connected TCP socket … --tcp-established". The script detects this and names the fix: the line `tcp-established` in `/etc/criu/runc.conf`.
 - **Results.** `../results/data/upf_dump_<date>/summary.txt`, with the raw files next to it.
 
-**Exit test:** the dump works (with or without `tcp-established`) and the UPF keeps forwarding. Then step 0b(2), restore, which needs `upf_co` in the holder layout like `cuup_co_net`.
+**Exit test:** the dump works (with or without `tcp-established` / `file-locks`) and the UPF keeps forwarding. Then step 0b(2), restore, which needs `upf_co` in the holder layout like `cuup_co_net`.
+
+### Results
+
+**10 Dec 2026, first run.**
+- **The dump failed in 0.27 s.** CRIU's reason: `Error (criu/file-lock.c:112): Some file locks are hold by dumping tasks! You can try --file-locks to dump them.`
+- **The UPF survived.** It kept its PID and kept forwarding (5/5 pings after the dump). The eMBB ping gap was 0.226 s with 8 of 799 pings lost.
+- **No established TCP connections,** so `tcp-established` is not needed (so far).
+
+**Next.**
+1. Enable dumping file locks on the centraloffice, and later on the edge, which receives migrations:
+   ```bash
+   grep -qx file-locks /etc/criu/runc.conf || echo file-locks | sudo tee -a /etc/criu/runc.conf
+   ```
+   This applies to every `docker checkpoint` on that host, the CU-UP's included. CRIU then saves the locks and takes them again on restore.
+2. Rerun the test. The script now also lists the files the UPF holds locks on (`lslocks`).

@@ -10,16 +10,17 @@
 # MODE=reloc: the same ping measurement around an E1 CU-UP relocation instead
 # (reloc-ctl "Relocate now", POST /now), for the comparison. TARGET= the CU-UP ID
 # to move to (default: the other one, 3585 <-> 3586), RELOC_UE= the CU-CP UE id (default: the one reloc-ctl shows as served).
-# Every run appends one line to results/runs.csv.
+# Every run appends one line to ../results/data/runs.csv (DFS/results/data).
 set -u
 cd "$(dirname "$0")"
 CT=${1:-cuup_co}; IFACE=${2:-oaitun_ue1}; TGT=${3:-192.168.72.135}
 CORE=${CORE_IP:-192.168.1.210}
-NAME=cr$(date +%H%M%S); OUT=results/cr_${NAME}; mkdir -p "$OUT"
+RESULTS=${RESULTS_DIR:-../results/data}   # DFS/results/data: all results of the testbed
+NAME=cr$(date +%H%M%S); OUT=$RESULTS/cr_${NAME}; mkdir -p "$OUT"
 say() { echo "[cr-test] $*"; }
 
 MODE=${MODE:-cr}
-CSV=results/runs.csv
+CSV=$RESULTS/runs.csv
 [ -f "$CSV" ] || echo "name,mode,from,to,step1_s,step2_s,step3_s,gap_s,sent,lost,extra" > "$CSV"
 if [ "$MODE" != reloc ]; then
 command -v criu >/dev/null || { say "criu not installed (sudo apt install criu, from ppa:criu/ppa)"; exit 1; }
@@ -103,7 +104,7 @@ PY
   esac
   sleep 10
   stop_ping; ping_stats
-  echo "mode=reloc t0=$t0 t1=$t1 t_end=$t_end" > "$OUT/times.env"   # for analyze-run.py
+  echo "mode=reloc t0=$t0 t1=$t1 t_end=$t_end" > "$OUT/times.env"   # for ../results/cuup_results.py
   python3 - "$OUT/reloc_status.json" "$last_id" > "$OUT/reloc_run.txt" <<'PY'
 import json, sys
 runs = json.load(open(sys.argv[1])).get("runs") or []
@@ -208,7 +209,7 @@ if [ -f "logs/$CT/${CT}_stdout.log" ]; then tail -n 300 "logs/$CT/${CT}_stdout.l
 else docker logs --since 60s "$CT" > "$OUT/cuup_after.txt" 2>&1; fi
 
 ping_stats
-echo "mode=cr th=$th t0=$t0 t1=$t1 t_rest=${t2r:-$t2} t_end=$t_end" > "$OUT/times.env"   # for analyze-run.py
+echo "mode=cr th=$th t0=$t0 t1=$t1 t_rest=${t2r:-$t2} t_end=$t_end" > "$OUT/times.env"   # for ../results/cuup_results.py
 {
   echo "container      $CT"
   echo "e1 hold rc     $rc_hold  ($(dt "$th" "$t0") s)   resume rc $rc_resume"

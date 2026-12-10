@@ -15,7 +15,7 @@ push() { curl -s --data-binary @- "$PGW/metrics/job/stress/slice/$1"; }
 run_slice() {
   local ue slice ip port proto
   read ue slice ip port proto <<< "$1"
-  local ts raw; ts=$(date +%s); raw="./results/${slice}_${ts}.jsonl"
+  local ts raw; ts=$(date +%s); raw="$RESULTS/${slice}_${ts}.jsonl"
   echo "[stress] $slice via $ue → $ip:$port ($proto)"
 
   local OPTS
@@ -54,7 +54,8 @@ EOF
   echo "[stress] $slice done — $raw"
 }
 
-mkdir -p ./results
+RESULTS=${RESULTS_DIR:-../results/data}/slice_stress   # DFS/results/data
+mkdir -p "$RESULTS"
 pids=()
 for row in "${MAP[@]}"; do
   run_slice "$row" &          # ← launch each slice concurrently
