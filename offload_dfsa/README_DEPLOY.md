@@ -12,6 +12,7 @@ The USRP testbed as deployed for offload_dfsa: three machines on one switch, wit
   | `cadvisor`, `node_exporter` (every host) | 0-1 | `OBS_CPUS` |
   | apps (later steps): `ue_app`, `app_co`, `app_e` | 14, 15, 16 | `UE_APP_CPU`, `CO_APP_CPU`, `EDGE_APP_CPU` |
 
+- **`upf_co` behind a holder** (since 10 Dec): `upf_co_net` owns the UPF's network namespace (addresses 192.168.61.144 / 72.144, interfaces, published ports) and `upf_co` joins it (`network_mode: service:upf_co_net`), like `cuup_co_net` for `cuup_co`. Docker can then restore a checkpointed `upf_co`. Packets take exactly the same path as before: same interfaces, bridges and NAT; only the container that owns the namespace changed.
 - **`TB_DFS=Desktop/EWOC/DFS/offload_dfsa`** in `testbed-hosts.env`: `testbed-ctl.sh` and `testbed.sh` work in this folder on every host.
 - **The offload_dfsa steps** as `testbed-ctl.sh` commands: `checks [--uplink]` (step 0) and `upf-dump` (step 0b(1)).
 - **Stacks from the other folder:** docker compose names a stack after its folder, so containers started from `distributed_deployment_usrp` belong to another stack with the same container names. `testbed-ctl.sh down` (`compose-down.sh`) brings those down too; the deploy scripts stop with a message when they find one. `cadvisor` and `node_exporter` are never removed: `obs-agents.sh` keeps the existing ones and only sets their CPUs.
@@ -57,7 +58,7 @@ Or all at once from the core: `./testbed-ctl.sh up`. From your PC: `bash testbed
 | Script | Where | What |
 |---|---|---|
 | `ssh-setup.sh [--sudo]` | core, once | key login core → centraloffice/edge and centraloffice → edge; `--sudo`: passwordless sudo on all three |
-| `testbed-ctl.sh` | core | `up`/`deploy [--pull] [--fresh] [--no-reboot]`, `down`, `status`, `diag`, `stop`, `run MODE`, `campaign [-n N] [-s "reloc cr mig back"] [--load RATE]`, `checks [--uplink]`, `upf-dump` |
+| `testbed-ctl.sh` | core | `up`/`deploy [--pull] [--fresh] [--no-reboot]`, `down`, `status`, `diag`, `stop`, `run MODE`, `campaign [-n N] [-s "reloc cr mig back"] [--load RATE]`, `checks [--uplink]`, `upf-dump`, `upf-restore` |
 | `testbed.sh` | your PC | runs any `testbed-ctl.sh` command on the core (`--detach` for long campaigns), then copies the results with `../results/fetch-results.sh` |
 | `testbed-hosts.env` | all | users, addresses and repo path of the three machines |
 | `testbed-hosts.local.env` | your PC, not in git | `PC_CORE_HOST=` how your PC reaches the core (e.g. its Tailscale address) |

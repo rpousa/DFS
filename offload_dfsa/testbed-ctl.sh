@@ -21,6 +21,8 @@
 #                 on the core and copied to the centraloffice (fetch-results.sh gets it from there)
 #   upf-dump      offload_dfsa step 0b(1): CRIU dump of the running upf_co on the centraloffice
 #                 (eMBB stops ~0.5 s); DFS/results/data/upf_dump_<date> on the centraloffice
+#   upf-restore   offload_dfsa step 0b(2): checkpoint + restore of upf_co (holder layout, eMBB
+#                 stops ~1 s), with the SMF's log; DFS/results/data/upf_restore_<date> on the centraloffice
 # Stacks started from another folder (another compose project, e.g. the old
 # distributed_deployment_usrp) are brought down too: compose-down.sh.
 #
@@ -111,6 +113,18 @@ checks() {        # offload_dfsa step 0 (step0_checks/run-checks.sh), reports co
     && R "$CO" "touch $RES/${d##*/}/DONE" \
     && say "copied to the centraloffice: DFS/results/data/${d##*/} (bash testbed.sh fetches it to the PC)" \
     || say "copy to the centraloffice failed: the reports are on the core in $d"
+  return $rc
+}
+upf_restore() {   # offload_dfsa step 0b(2) (step0b_upf_criu/upf-restore-test.sh) on the centraloffice + the SMF's log
+  need_access
+  local before rc d since; before=$(R "$CO" "ls -d $RES/upf_restore_* 2>/dev/null | tail -1"); since=$(date -Is)
+  R "$CO" "bash step0b_upf_criu/upf-restore-test.sh"; rc=$?
+  d=$(R "$CO" "ls -d $RES/upf_restore_* 2>/dev/null | tail -1")
+  [ -n "$d" ] && [ "$d" != "$before" ] || return 1
+  docker logs --since "$since" smf 2>&1 | R "$CO" "cat > $d/smf_log.txt"
+  say "SMF log during the test (PFCP, association, heartbeat):"
+  R "$CO" "grep -iE 'pfcp|association|heartbeat|upf|error|fail' $d/smf_log.txt | tail -15" | sed 's/^/    /'
+  R "$CO" "touch $d/DONE"
   return $rc
 }
 upf_dump() {      # offload_dfsa step 0b(1) (step0b_upf_criu/upf-dump-test.sh) on the centraloffice
@@ -348,5 +362,6 @@ case "${1:-}" in
   diag) diag ;;
   checks) shift; checks "$@" ;;
   upf-dump) upf_dump ;;
-  *) sed -n 2,35p "$HERE/${0##*/}"; exit 1 ;;
+  upf-restore) upf_restore ;;
+  *) sed -n 2,37p "$HERE/${0##*/}"; exit 1 ;;
 esac

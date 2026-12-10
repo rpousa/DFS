@@ -7,7 +7,7 @@
 #   bash testbed.sh deploy [--pull] [--fresh] [--no-reboot]      (or "up")
 #   bash testbed.sh run cr | reloc | mig | back
 #   bash testbed.sh campaign -n 3 [-s "reloc cr mig back"] [--load 50M] [--settle 20]
-#   bash testbed.sh checks [--uplink] | upf-dump        offload_dfsa steps 0 and 0b(1)
+#   bash testbed.sh checks [--uplink] | upf-dump | upf-restore    offload_dfsa steps 0, 0b(1), 0b(2)
 #   bash testbed.sh --detach campaign -n 10
 #        starts it on the core in the background: closing MobaXterm or losing the VPN does
 #        not stop it. Its log is followed here (Ctrl-C only stops following); the results
@@ -51,7 +51,7 @@ for a in "$@"; do
   case $a in ''|*[!A-Za-z0-9_./:=,+@%-]*) a="'${a//\'/\'\\\'\'}'" ;; esac
   ARGS="$ARGS $a"
 done
-case $1 in campaign|run|checks|upf-dump) RESULTS=1 ;; *) RESULTS=0 ;; esac
+case $1 in campaign|run|checks|upf-dump|upf-restore) RESULTS=1 ;; *) RESULTS=0 ;; esac
 
 say "on the core: ./testbed-ctl.sh$ARGS"
 if [ $DETACH = 1 ]; then

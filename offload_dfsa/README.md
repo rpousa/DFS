@@ -12,7 +12,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 |---|---|---|---|
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
-| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) next |
+| 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) ready: `upf_co` behind the holder `upf_co_net`, `testbed.sh upf-restore` |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
@@ -104,6 +104,22 @@ bash step0b_upf_criu/upf-dump-test.sh      # on the centraloffice itself
 2. Rerun the test. The script now also lists the files the UPF holds locks on (`lslocks`).
 
 The edge has the same line now, since it receives migrations.
+
+## Step 0b(2): can CRIU restore the UPF?
+
+`upf_co` now runs behind a holder, `upf_co_net`, which owns its network namespace (as `cuup_co_net` does for `cuup_co`): Docker cannot restore a container that owns its netns. The packets' path is unchanged; see `README_DEPLOY.md`. Needs one redeploy (`bash testbed.sh up --pull --fresh`), then, with the UE attached:
+
+```bash
+bash testbed.sh upf-restore                   # PC (or ./testbed-ctl.sh upf-restore on the core)
+```
+
+- **What it does.** A real checkpoint of `upf_co` (it stops), then `docker start --checkpoint` on the same host, under 100 pings/s on eMBB.
+- **The tun device.** The netns stays with the holder, but the UPF's tun device belongs to the UPF process: it disappears when the process stops, and CRIU recreates it on restore, possibly without its address and routes. The script records links, addresses and routes before and after. If eMBB does not pass and tun settings are missing, it puts them back (`REPAIR=0` skips that) and says so in the verdict.
+- **PFCP.** `testbed-ctl.sh` saves the SMF's log during the test (`smf_log.txt`) and prints its PFCP lines: did the association survive the freeze?
+- **If it fails,** `upf_co` is recreated (the holder stays) and the UE restarted (`RECOVER=0` skips that).
+- **Results.** `../results/data/upf_restore_<date>/summary.txt`: checkpoint and restore time, frozen time, size, ping gap and loss, tun settings missing after the restore, CRIU errors, the UPF's log.
+
+**Exit test:** the restored UPF forwards eMBB and the SMF keeps the association. If it does not, migration moves only CU-UP + app (plan §9).
 
 ## Switching the testbed to this folder
 

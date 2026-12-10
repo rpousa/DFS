@@ -10,13 +10,22 @@ services:
   # UPF Centraloffice — Slice 2 (SST=2, SD=1)
   # ==========================================
 
-  upf_co:
+  # upf_co_net holds upf_co's network namespace (addresses, interfaces, published ports),
+  # like cuup_co_net for cuup_co: Docker can restore a checkpointed container only when
+  # it does not own its netns (offload_dfsa step 0b(2), and later the stack migration).
+  # The UPF process runs in upf_co and joins this netns: same interfaces, same bridges,
+  # same path for every packet as before.
+  upf_co_net:
     image: upf_1:comnetsemu
-    container_name: upf_co
+    container_name: upf_co_net
     hostname: upf_co
-    cap_add:
-      - NET_ADMIN
-      - SYS_NICE
+    entrypoint: [""]
+    command: ["sleep", "infinity"]
+    healthcheck:
+      disable: true
+    sysctls:
+      - net.ipv4.ip_forward=1                 # was set by upf_co's command; a shared netns is set here
+    cpuset: "${CO_HOST_CPUS:-0-3}"   # housekeeping CPUs: the holder only sleeps
     networks:
       core_net:
         ipv4_address: 192.168.61.144
@@ -30,6 +39,14 @@ services:
       - "192.168.1.219:8085:8085/tcp"
       - "192.168.1.219:8805:8805/udp"
       - "192.168.1.219:2152:2152/udp"       # GTP-U N3 (from CU-UP_co)
+
+  upf_co:
+    image: upf_1:comnetsemu
+    container_name: upf_co
+    network_mode: "service:upf_co_net"      # addresses and ports: see upf_co_net
+    cap_add:
+      - NET_ADMIN
+      - SYS_NICE
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -53,7 +70,7 @@ services:
     #   - net.core.wmem_max=33554432 
     entrypoint: [""]
     command: >
-      sh -c "sysctl -w net.ipv4.ip_forward=1 &&
+      sh -c "sysctl -w net.ipv4.ip_forward=1 2>/dev/null || true;
              sleep 2 &&
              /openair-upf/bin/oai_upf -c /openair-upf/etc/config.yaml -o"
 
