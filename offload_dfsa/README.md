@@ -10,7 +10,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 
 | Step | Folder | What | Status |
 |---|---|---|---|
-| D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **switched** 10 Dec 13:10: CPU map as planned (14, 15, 16 free); relocation rerun pending (fix below) |
+| D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) next |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
@@ -110,6 +110,8 @@ The edge has the same line now, since it receives migrations.
 **Done 10 Dec.** Deploy OK; checks: on the centraloffice cuup_co, upf_co, ext_dn_co on 0-3, agents on 0-1, nothing on 14-27; on the edge du_e1 on 3-15, agents on 0-1, 2 and 16 free. Two fixes after the first run:
 - the holder `cuup_co_net` had no cpuset (on the edge its thread sat on the DU's CPU 3): now on `EDGE_HOST_CPUS` / `CO_HOST_CPUS`;
 - `run reloc` asked for the CU-UP the UE was already on (after a fresh deploy reloc-ctl does not know the serving CU-UP); `testbed-ctl.sh` now takes UE and CU-UP from the CU-CP log.
+
+Retest after the fixes (13:51-13:53): 3585 → 3586 in 21.2 ms (longest gap 0.110 s, radio baseline 0.081 s, 1 lost) and 3586 → 3585 in 16.5 ms (0.156 s vs 0.12 s, 1 lost), as on 4 Dec.
 
 Once, after you have committed and pushed this folder from the PC:
 

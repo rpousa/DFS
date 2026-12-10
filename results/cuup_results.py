@@ -507,11 +507,14 @@ class Figures:
                              "axes.spines.top": False, "axes.spines.right": False, "font.size": 9})
 
     def _save(self, fig, name: str) -> List[Path]:
-        fig.tight_layout()
+        import warnings
+        with warnings.catch_warnings():     # a figure with few runs can be too narrow for its labels:
+            warnings.simplefilter("ignore")  # bbox_inches="tight" below keeps them on the page anyway
+            fig.tight_layout()
         files = []
         for ext in self.formats:
             p = self.out / f"{name}.{ext}"
-            fig.savefig(p, dpi=self.dpi)
+            fig.savefig(p, dpi=self.dpi, bbox_inches="tight")
             files.append(p)
         self.plt.close(fig)
         return files
