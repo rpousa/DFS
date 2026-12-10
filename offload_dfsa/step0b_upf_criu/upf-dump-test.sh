@@ -1,6 +1,7 @@
 #!/bin/bash
 # upf-dump-test.sh - step 0b(1) of offload_dfsa, run on the CENTRALOFFICE from DFS:
 #   bash offload_dfsa/step0b_upf_criu/upf-dump-test.sh
+# or from the core: ./testbed-ctl.sh upf-dump, from the PC: bash testbed.sh upf-dump
 #
 # Can CRIU checkpoint the running UPF (upf_co, OAI UPF, simpleswitch)? This step only
 # DUMPS it and lets it run on (docker checkpoint create --leave-running): the UPF is
@@ -94,7 +95,7 @@ verdict="dump OK"
 
 if [ "$state" != running ] || [ "${after:-0}" -lt 3 ]; then
   echo
-  say "recover: from the core, ./testbed-ctl.sh deploy --fresh   (or on this host: docker compose -f distributed_deployment_usrp/docker-compose-centraloffice.yml up -d $CT, then bash distributed_deployment_usrp/deploy-ue.sh --restart)"
+  say "recover: from the core, ./testbed-ctl.sh deploy --fresh   (or on this host: cd ${HERE%/*} && ./dc.sh -f docker-compose-centraloffice.yml up -d $CT && ./deploy-ue.sh --restart)"
 fi
 if grep -q "tcp-established\|Connected TCP socket" "$OUT/criu-runc.log" "$OUT/checkpoint.txt" 2>/dev/null && [ "$tcpopt" = no ]; then
   say "CRIU stopped at an established TCP connection: add the line 'tcp-established' to /etc/criu/runc.conf and run this again"

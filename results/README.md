@@ -63,7 +63,7 @@ Times: ping timestamps, `times.env` and the event are on the centraloffice clock
 
 ## fetch-results.sh (PC)
 
-Copies the campaigns that `testbed-ctl.sh` has marked saved (`DONE`) from the centraloffice into `data/`, through the core. It works in the MobaXterm shell, Linux, WSL or Git Bash.
+Copies the campaigns that `testbed-ctl.sh` has marked saved (`DONE`) from the centraloffice into `data/`, through the core, and the offload_dfsa step results (`offload_checks_*`, `upf_dump_*`) the same way. It works in the MobaXterm shell, Linux, WSL or Git Bash.
 
 ```bash
 bash fetch-results.sh --setup            # once: this PC's key on the core
@@ -71,4 +71,4 @@ bash fetch-results.sh                    # copy what is new
 bash fetch-results.sh --wait | --list | --name campaign_X --force
 ```
 
-It reads `../distributed_deployment_usrp/testbed-hosts.env` and, for this PC only, `testbed-hosts.local.env` there (`PC_CORE_HOST=`). `--hosts DIR` points elsewhere.
+It reads `../offload_dfsa/testbed-hosts.env` (or `../distributed_deployment_usrp/` when there is no `offload_dfsa`) and, for this PC only, `testbed-hosts.local.env` there (`PC_CORE_HOST=`). `--hosts DIR` points elsewhere.

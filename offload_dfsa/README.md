@@ -4,8 +4,13 @@ Compute offloading and service-stack placement on the USRP testbed, ending in th
 
 We work one step at a time; each step has an exit test before the next one starts. Results go to `../results/data/` like every other result, and the analysis lives in `../results/`.
 
+**This folder is also the testbed deployment** from now on: a copy of `../distributed_deployment_usrp` with the CPU sets decided in step 0, the step scripts as `testbed-ctl.sh` commands, and `TB_DFS` pointing here. What changed and how to deploy: [`README_DEPLOY.md`](README_DEPLOY.md). `../distributed_deployment_usrp` stays as it was; only one of the two runs the testbed at a time.
+
+Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`bash testbed.sh <command>`, which also copies the results to `../results/data/` on the PC).
+
 | Step | Folder | What | Status |
 |---|---|---|---|
+| D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | copied 10 Dec; switch-over and retest next |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) next |
 | 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
@@ -14,13 +19,15 @@ We work one step at a time; each step has an exit test before the next one start
 
 ## Step 0: host checks
 
-On the core, from `DFS`:
+From your PC (in this folder) or on the core:
 
 ```bash
-git pull
-bash offload_dfsa/step0_checks/run-checks.sh            # core, centraloffice, edge
-bash offload_dfsa/step0_checks/run-checks.sh --uplink   # + UE uplink per slice (UE attached)
+bash testbed.sh checks [--uplink]          # PC: runs it on the core, then copies the reports here
+./testbed-ctl.sh checks [--uplink]         # core
+bash step0_checks/run-checks.sh --uplink   # core, the script itself
 ```
+
+`--uplink` adds the UE uplink per slice (UE attached).
 
 It is read-only: nothing is installed or changed on any host. For each host, `check-host.sh` reports:
 
@@ -47,15 +54,20 @@ Reports go to `../results/data/offload_checks_<date>/<host>.txt`. The script pri
 
 **UE uplink** (iperf3 TCP, 10 s): eMBB **17.4 Mbit/s**, URLLC **19.1 Mbit/s**. A 100 KB payload therefore takes about 45 ms to send, and 1 MB about 0.45 s.
 
-**Still to decide:** which cores the apps get. Proposed: centraloffice `ue_app` on 14 and `app_co` on 15; on the edge, two DU cores on which the DU's threads do not run, read from the container section of `edge.txt`.
+**Cores (decided 10 Dec):**
+- **Apps:** `ue_app` on CPU 14 and `app_co` on 15 (centraloffice), `app_e` on 16 (edge). The DU's threads ran only on 3-15; 16 is the only edge CPU whose sibling (2) is not a DU core. In `testbed.env`: `UE_APP_CPU`, `CO_APP_CPU`, `EDGE_APP_CPU`.
+- **DU:** its cpuset shrinks to 3-15 (`EDGE_DU_CPUSET=3-15`, `EDGE_DU_CPUS=13.0`).
+- **Containers without cores of their own:** compose keeps them on housekeeping CPUs: `CO_HOST_CPUS=0-3` (cuup_co, upf_co, ext_dn_co), `EDGE_HOST_CPUS=0-2` (the migrated cuup_co; 3 is the DU's L1 TX core), `OBS_CPUS=0-1` (cadvisor, node_exporter, which were running on the DU's core 3).
+- **Caveat:** 14 and 15 share physical cores with 0 and 1, where the UPF and the host run. Per-container cycle counts stay correct, but task times on the UE side and the centraloffice see some interference.
 
 ## Step 0b(1): can CRIU dump the UPF?
 
-On the **centraloffice**, from `DFS`, with the UE attached:
+With the UE attached, from your PC (in this folder) or on the core; it runs on the centraloffice:
 
 ```bash
-git pull
-bash offload_dfsa/step0b_upf_criu/upf-dump-test.sh
+bash testbed.sh upf-dump                   # PC
+./testbed-ctl.sh upf-dump                  # core
+bash step0b_upf_criu/upf-dump-test.sh      # on the centraloffice itself
 ```
 
 - **What it does.** It checkpoints `upf_co` with `--leave-running`: the UPF is frozen for the dump and then runs on. Nothing is restored, and the checkpoint is deleted afterwards.
@@ -91,6 +103,22 @@ bash offload_dfsa/step0b_upf_criu/upf-dump-test.sh
    This applies to every `docker checkpoint` on that host, the CU-UP's included. CRIU then saves the locks and takes them again on restore.
 2. Rerun the test. The script now also lists the files the UPF holds locks on (`lslocks`).
 
-The edge still needs the same line, since it receives migrations.
+The edge has the same line now, since it receives migrations.
+
+## Switching the testbed to this folder
+
+Once, after you have committed and pushed this folder from the PC:
+
+1. **Bring everything down from the old folder** (cadvisor and node_exporter stay), on the core:
+   ```bash
+   cd ~/Desktop/EWOC/DFS/distributed_deployment_usrp && ./testbed-ctl.sh down
+   ```
+   The new `./testbed-ctl.sh down` in this folder would also find the old stacks, but the old one stops the log agents and samplers of the old folder too.
+2. **Pull on all three machines:** `cd ~/Desktop/EWOC/DFS && git pull`.
+3. **`testbed.env` on each machine** (not in git): check the settings you changed by hand,
+   `cd ~/Desktop/EWOC/DFS/offload_dfsa && diff ../distributed_deployment_usrp/testbed.env testbed.env.example`.
+   If only the CPU lines differ, nothing to do: the deploy creates `testbed.env` from the example. Otherwise `cp testbed.env.example testbed.env` and copy your settings in, keeping `EDGE_DU_CPUSET=3-15` and `EDGE_DU_CPUS=13.0` on the edge.
+4. **Deploy from this folder**, from your PC: `bash testbed.sh up --fresh` (or on the core: `./testbed-ctl.sh up --fresh`).
+5. **Retest:** `bash testbed.sh status`, `bash testbed.sh checks` (the CPU map should now show the DU on 3-15, cuup_co/upf_co/ext_dn_co on 0-3 and the agents on 0-1), then one `bash testbed.sh run reloc` and `run cr`.
 
 Progress is tracked step by step in the guide page "Offloading and DFSA xApp: step guide" (claude.ai artifact).

@@ -49,10 +49,10 @@ One image with a server and a client. The client runs on the UE side and the ser
   - failures and retries;
   - per-task CSV lines.
 - **Placements.**
-  - `ue_app`: `network_mode: service:ue_0` (the UE's tunnels), its own cgroup, `--cpus` 0.5–1, one dedicated core.
+  - `ue_app`: `network_mode: service:ue_0` (the UE's tunnels), its own cgroup, `--cpus` 0.5–1, on CPU 14 (decided 10 Dec, `UE_APP_CPU`).
   - **UE emulation.** The device is mimicked by the core's `scaling_max_freq` (e.g. 1.2 GHz instead of 1.9) on top of the CPU quota.
-  - `app_e`: on the edge, on `ext_dn_e`'s network (reached through the URLLC session, 13.1.1.2 → 192.168.82.x). The edge has no free physical core: 14–16, the siblings of the load-balanced 0–2, are inside the DU's cpuset (3–20). So `app_e` either takes cores from the DU's cpuset (where the DU's threads do not run, as step 0 shows) or shares 0–2 with the host. This is the first contention point.
-  - `app_co`: on the centraloffice, on `ext_dn_co`'s network (reached through the eMBB session, 12.1.1.2 → 192.168.72.x). It is pinned to 14–15, the siblings of 0–1, away from the UE.
+  - `app_e`: on the edge, on `ext_dn_e`'s network (reached through the URLLC session, 13.1.1.2 → 192.168.82.x). The edge has no free physical core. Step 0 showed the DU's threads only on 3–15, so `app_e` gets CPU 16 (its sibling 2 is a housekeeping CPU), and the DU's cpuset shrinks to 3–15 (decided 10 Dec, `EDGE_APP_CPU`). One core: this is the first contention point.
+  - `app_co`: on the centraloffice, on `ext_dn_co`'s network (reached through the eMBB session, 12.1.1.2 → 192.168.72.x). It runs on CPU 15 (decided 10 Dec, `CO_APP_CPU`), the sibling of 1, away from the UE.
 - **Where it lives.** `DFS/offload_dfsa/app/` (server, client, Dockerfile, README, compose fragment).
 
 ## 4. Measurement method
@@ -174,15 +174,17 @@ For each scenario: SLA-violation time, the number of actions, interruption and e
 
 ## 8. Code layout
 
-Everything for this work lives in **`DFS/offload_dfsa/`**, one folder per step (its README tracks the status). Results and their analysis stay in `DFS/results/`.
+Everything for this work lives in **`DFS/offload_dfsa/`**, one folder per step (its README tracks the status). Since 10 Dec 2026 that folder is also the testbed deployment: a copy of `distributed_deployment_usrp` with the CPU sets decided in step 0 (`README_DEPLOY.md`), so the steps change its scripts and compose files directly. `distributed_deployment_usrp` stays as it was. Results and their analysis stay in `DFS/results/`.
 
 | Where | What |
 |---|---|
+| `DFS/offload_dfsa/` (top level) | the deployment: compose files, deploy scripts, `testbed-ctl.sh` (core) and `testbed.sh` (PC) with the step commands (`checks`, `upf-dump`, later `offload`, `stack-ho`, `stack-mig`) |
 | `DFS/offload_dfsa/step0_checks/` | `check-host.sh`, `run-checks.sh` (read-only host inventory, uplink per slice) |
+| `DFS/offload_dfsa/step0b_upf_criu/` | `upf-dump-test.sh` (CRIU dump of `upf_co`); restore in a holder layout next |
 | `DFS/offload_dfsa/app/` | `offload-bench` server, client (Python; compute in C extensions: hashlib / numpy / onnxruntime, with threads pinned), Dockerfile, compose fragment for `ue_app`, `app_e`, `app_co`; `offload-test.sh` (Study A driver, like `cr-test.sh`); `netem.sh` (distance on/off) |
 | `DFS/offload_dfsa/stack/` | stack holders, `stack-migrate.sh`, `stack-handover.sh` |
 | `DFS/offload_dfsa/xapp/` | `xapp_dfsa.py`, actuator agent |
-| `DFS/distributed_deployment_usrp/` | only the hooks: new `testbed-ctl.sh` modes `offload`, `stack-ho`, `stack-mig` that call the scripts above |
+| `DFS/distributed_deployment_usrp/` | unchanged: the deployment as it was before this work |
 | `DFS/results/` | analysis grows from `cuup_results.py` into a small package (shared loaders and plot style; one module each for relocation/migration, offload, xApp traces); data in `DFS/results/data/offload_*`, `stack_*`, `dfsa_*` |
 
 ## 9. Phases, each with an exit test

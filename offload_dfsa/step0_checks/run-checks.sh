@@ -2,13 +2,14 @@
 # run-checks.sh - step 0 of offload_dfsa, run on the CORE (on another machine it makes
 # only that machine's own report):
 #   bash offload_dfsa/step0_checks/run-checks.sh [--uplink]
+# or from the core: ./testbed-ctl.sh checks [--uplink], from the PC: bash testbed.sh checks [--uplink]
 # Runs check-host.sh on the core, the centraloffice and the edge (over ssh, nothing to
 # install there) and keeps one report per host in DFS/results/data/offload_checks_<date>/.
 # --uplink also measures the UE's uplink per slice (iperf3 TCP, 10 s, UE -> eMBB and
 # URLLC data networks): needs the UE attached; it only sends traffic, changes nothing.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); DFS=$(cd "$HERE/../.." && pwd)
-. "$DFS/distributed_deployment_usrp/testbed-hosts.env"
+. "$HERE/../testbed-hosts.env"            # offload_dfsa/testbed-hosts.env
 OUT="$DFS/results/data/offload_checks_$(date +%Y%m%d_%H%M%S)"; mkdir -p "$OUT"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=8"
 say() { echo "[step0] $*"; }

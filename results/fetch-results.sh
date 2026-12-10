@@ -6,7 +6,9 @@
 #
 # A campaign counts as saved only when testbed-ctl.sh has written results/data/<campaign>/DONE
 # on the centraloffice (after the summary and the plots). Interrupted campaigns have no
-# DONE and are never copied unless named with --name ... --force.
+# DONE and are never copied unless named with --name ... --force. The offload_dfsa step
+# results (offload_checks_*, upf_dump_*) are copied the same way ("campaign" below means
+# any of these folders).
 #
 #   bash fetch-results.sh                          copy every saved campaign not yet here
 #   bash fetch-results.sh --run "campaign -n 3"    run that testbed-ctl.sh command on the core, then copy
@@ -15,7 +17,8 @@
 #   bash fetch-results.sh --name campaign_X --force   copy one campaign even without DONE
 #   bash fetch-results.sh --setup                  once: key login from this PC to the core
 #   --dest DIR        where the campaigns go (default: data/ next to this script, not in git)
-#   --hosts DIR       folder with testbed-hosts.env (default ../distributed_deployment_usrp)
+#   --hosts DIR       folder with testbed-hosts.env (default ../offload_dfsa, else
+#                     ../distributed_deployment_usrp)
 #   --core-host ADDR  how THIS PC reaches the core (default PC_CORE_HOST from
 #                     testbed-hosts.local.env, else CORE_IP from testbed-hosts.env)
 #
@@ -40,7 +43,7 @@ readenv() {
     printf -v "$k" '%s' "$v"
   done < <(tr -d '\r' < "$1")
 }
-HOSTS_DIR="$HERE/../distributed_deployment_usrp"
+HOSTS_DIR="$HERE/../offload_dfsa"; [ -f "$HOSTS_DIR/testbed-hosts.env" ] || HOSTS_DIR="$HERE/../distributed_deployment_usrp"
 for ((i = 1; i < $#; i++)); do [ "${!i}" = --hosts ] && { j=$((i + 1)); HOSTS_DIR=${!j}; }; done
 [ -f "$HOSTS_DIR/testbed-hosts.env" ] || die "no testbed-hosts.env in $HOSTS_DIR (--hosts DIR)"
 readenv "$HOSTS_DIR/testbed-hosts.env"; readenv "$HOSTS_DIR/testbed-hosts.local.env"
@@ -60,7 +63,7 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1 ;;
     --dest) DEST=${2:?}; shift ;;
     --core-host) CORE_HOST=${2:?}; shift ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) die "unknown option $1 (--help)" ;;
   esac
   shift
@@ -71,11 +74,12 @@ OPT=(-o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new)
 oncore() {                     # run a command on the core, non-interactive
   ssh "${OPT[@]}" "$CORE" "$1" || die "ssh to the core ($CORE) failed: bash $0 --setup"
 }
+KINDS='campaign_* offload_checks_* upf_dump_*'   # result folders that are copied
 remote_campaigns() {           # $1 = 1: only saved (DONE) ones
   local t=""; [ "$1" = 1 ] && t='test -f $d/DONE &&'
   local out
-  out=$(oncore "ssh -o BatchMode=yes -o ConnectTimeout=8 $CO 'cd $TB_RESULTS 2>/dev/null || exit 0; for d in campaign_*; do test -d \$d && $t echo \$d; done; true'") || return 1
-  printf '%s\n' "$out" | tr -d '\r' | grep '^campaign_' || true
+  out=$(oncore "ssh -o BatchMode=yes -o ConnectTimeout=8 $CO 'cd $TB_RESULTS 2>/dev/null || exit 0; for d in $KINDS; do test -d \$d && $t echo \$d; done; true'") || return 1
+  printf '%s\n' "$out" | tr -d '\r' | grep -E '^(campaign|offload_checks|upf_dump)_' || true
 }
 is_here() { [ -f "$DEST/$1/DONE" ]; }
 
@@ -90,6 +94,7 @@ fetch() {
   rm -rf "${DEST:?}/$n"; mv "$DEST/.partial/$n" "$DEST/$n"     # only a complete copy gets its name
   say "saved $DEST/$n"
   [ -f "$DEST/$n/plots/summary.md" ] && cat "$DEST/$n/plots/summary.md"
+  [ -f "$DEST/$n/summary.txt" ] && cat "$DEST/$n/summary.txt"          # upf_dump_*
   return 0
 }
 fetch_new() {                  # sets GOT = number of campaigns copied
@@ -132,7 +137,7 @@ if [ $LIST = 1 ]; then
   for n in $all; do
     st="not finished"; grep -qx "$n" <<< "$done_" && st="saved"
     here="-"; is_here "$n" && here="on this PC"
-    printf '%-28s %-13s %s\n' "$n" "$st" "$here"
+    printf '%-32s %-13s %s\n' "$n" "$st" "$here"
   done
   exit 0
 fi
@@ -155,4 +160,4 @@ while [ $WAIT = 1 ] && [ "$GOT" = 0 ]; do
   say "no new saved campaign yet; next look in $POLL s (Ctrl-C to stop)"
   sleep "$POLL"; fetch_new
 done
-[ "$GOT" = 0 ] && say "nothing new to copy (everything saved is already in $DEST)" || say "$GOT campaign(s) copied to $DEST"
+[ "$GOT" = 0 ] && say "nothing new to copy (everything saved is already in $DEST)" || say "$GOT result folder(s) copied to $DEST"
