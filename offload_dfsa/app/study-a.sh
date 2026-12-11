@@ -48,18 +48,26 @@ sa_plan() {       # one configuration per line: placement kind work payload mode
 }
 
 sa_relocate() {   # put the UE on CU-UP $1 (3585 cuup_co, 3586 cuup_e); 0 = it is there
-  local want=$1 sv ue cur i
+  # The trigger xApp fires on the DU's KPM report for the UE, and an idle UE is not in the
+  # reports: keep a light ping (20/s) on eMBB and URLLC while waiting, as cr-test.sh does.
+  local want=$1 sv ue cur i try rc=1
   sv=$(cucp_serving); read -r ue cur <<< "$sv"
   [ "$cur" = "$want" ] && return 0
-  # unknown (log truncated): ask anyway; if the UE is there already the CU-CP says so
-  say "relocating UE ${ue:-1}: CU-UP ${cur:-unknown} -> $want (waits for a DU KPM report)"
-  curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE_IP:8095/now?ue=${ue:-1}&target=$want" >/dev/null
-  for i in $(seq 1 60); do
-    sleep 3; sv=$(cucp_serving)
-    [ "${sv#* }" = "$want" ] && { say "UE on CU-UP $want after $((i * 3)) s"; sleep 3; return 0; }
+  R "$CO" "docker exec -d ue_0 ping -i 0.05 -I oaitun_ue1 192.168.72.135; docker exec -d ue_0 ping -i 0.05 -I oaitun_ue1p2 192.168.82.135" >/dev/null 2>&1
+  for try in 1 2; do
+    # unknown (log truncated): ask anyway; if the UE is there already the CU-CP says so
+    say "relocating UE ${ue:-1}: CU-UP ${cur:-unknown} -> $want (try $try; waits for a DU KPM report)"
+    curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE_IP:8095/now?ue=${ue:-1}&target=$want" >/dev/null
+    for i in $(seq 1 30); do
+      sleep 3; sv=$(cucp_serving)
+      [ "${sv#* }" = "$want" ] && { say "UE on CU-UP $want after $((i * 3)) s"; rc=0; break 2; }
+    done
+    curl -s -m 5 -X POST "http://$CORE_IP:8095/stop" >/dev/null
+    say "no relocation to $want within 90 s (reloc-ctl: $(curl -s -m 3 "http://$CORE_IP:8095/status" | grep -o '"state": "[a-z_]*"' | head -1))"
   done
-  curl -s -m 5 -X POST "http://$CORE_IP:8095/stop" >/dev/null
-  say "the relocation to $want did not complete in 180 s"; return 1
+  R "$CO" "docker exec ue_0 pkill -f 'ping -i 0.05 -I oaitun_ue1'" >/dev/null 2>&1
+  [ $rc = 0 ] && sleep 3
+  return $rc
 }
 
 SA_NETEM=""
@@ -123,7 +131,7 @@ sa_cleanup() {
   trap '' INT TERM HUP
   say "cleaning up: netem off, ue_app back to its quota"
   local h; for h in "$CO" "$EDGE"; do R "$h" "bash ./netem.sh off; sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tbm_'; sudo -n pkill -INT -f '[p]erf stat -a -x, -e cycles,instructions --for-each-cgroup'; true" >/dev/null 2>&1; done
-  R "$CO" "[ -f testbed.env ] && . ./testbed.env; docker update --cpus \${UE_APP_CPUS:-1.0} ue_app >/dev/null 2>&1; true"
+  R "$CO" "docker exec ue_0 pkill -f 'ping -i 0.05 -I oaitun_ue1'; [ -f testbed.env ] && . ./testbed.env; docker update --cpus \${UE_APP_CPUS:-1.0} ue_app >/dev/null 2>&1; true"
 }
 
 sa_interrupted() { say "interrupted"; sa_cleanup; exit 130; }

@@ -25,7 +25,7 @@ case $CMD in
     done
     sudo -n bash -c "nohup bash ./metrics-sampler.sh $D/sampler.csv 0.1 ${1:-none} >/dev/null 2>&1 </dev/null & echo \$! > $D/sampler.pid"
     if [ -n "$cgs" ] && command -v perf >/dev/null; then
-      sudo -n bash -c "nohup perf stat -a -x, -e cycles,instructions --for-each-cgroup $cgs -o $D/perf.txt >/dev/null 2>$D/perf.err </dev/null & echo \$! > $D/perf.pid"
+      sudo -n bash -c "LC_ALL=C nohup perf stat -a -x, -e cycles,instructions --for-each-cgroup $cgs -o $D/perf.txt >/dev/null 2>$D/perf.err </dev/null & echo \$! > $D/perf.pid"
     fi ;;
   stop)
     [ -d "$D" ] || { echo "[measure] nothing started for $TAG" >&2; exit 1; }
