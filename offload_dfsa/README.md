@@ -13,7 +13,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) **done** 10 Dec with the CRIU fix in `criu_tun/`: frozen 1.25 s, eMBB gap 1.20 s, PFCP association kept |
-| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | **started** 10 Dec: app, placements, netem; smoke test **done** 11 Dec (all placements answer); driver next |
+| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | **started** 10 Dec: app, placements, netem; smoke test **done** 11 Dec; Study A driver ready 11 Dec |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
 
@@ -187,7 +187,13 @@ Tested in the workspace on containers in the same layout (shared namespaces, int
 - **Edge and centraloffice look the same**, as the plan predicted: the UE was on `cuup_co` (so the edge path also crosses to the centraloffice) and there was no netem. The driver relocates the UE per placement and sets the distance.
 - All 120 tasks ok, no retries; occasional radio RTT spikes to 55–100 ms (the p95s).
 
-Next: the Study A driver: configurations, UE quota, relocation to the placement's CU-UP, netem, `perf` cycles per container, RAPL, analysis in `../results/`.
+**Study A driver (11 Dec): ready.** `bash testbed.sh --detach offload` (see [`app/README.md`](app/README.md#study-a-driver)):
+- **Configurations:** 29, one factor at a time around the default (sha 24 MiB, 100 kB, UE 0.63, 5 ms): work, payload, UE quota, distance, YOLOX model.
+- **Size:** 3 repetitions x 50 tasks, about 1 h.
+- **Per run:** UE on the placement's CU-UP, netem and quota set, RAPL/CPU sampler, perf cycles and cgroup CPU per container.
+- **Analysis:** `../results/offload_results.py`, which writes the summary table and figures.
+
+Tested in the simulation harness end to end (relocation per block, netem, quota, measurements, analysis, fetch to the PC). The analysis was also tested on a synthetic 58-run study with RAPL wrap-around. Run `--preset quick --reps 1` first on the testbed (~5 min).
 
 ## Switching the testbed to this folder
 

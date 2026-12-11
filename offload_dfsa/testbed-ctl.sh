@@ -32,6 +32,9 @@
 #   offload-smoke [N]   step 1 first check: N tasks (20) per placement (ue, co, edge), sha + yolo,
 #                 with the serving CU-UP and netem recorded; results/data/offload_smoke_<date>
 #   netem MS [JITTER] | off | status   emulated centraloffice <-> edge distance, MS one way (netem.sh)
+#   offload [--preset oat|quick] [--n N] [--reps R] [--seed S]   Study A (app/study-a.sh):
+#                 every configuration on its placement's CU-UP, with UE quota, netem, cycles,
+#                 energy; results/data/offload_studyA_<date> with summary and figures
 # Stacks started from another folder (another compose project, e.g. the old
 # distributed_deployment_usrp) are brought down too: compose-down.sh.
 #
@@ -405,5 +408,6 @@ case "${1:-}" in
   app) apps ;;
   offload-smoke) shift; need_access; offload_smoke "${1:-20}" ;;
   netem) shift; need_access; for h in "$CO" "$EDGE"; do R "$h" "bash ./netem.sh ${*:-status}"; done ;;
-  *) sed -n 2,46p "$HERE/${0##*/}"; exit 1 ;;
+  offload) shift; . ./app/study-a.sh; offload_study "$@" ;;
+  *) sed -n 2,49p "$HERE/${0##*/}"; exit 1 ;;
 esac

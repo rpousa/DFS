@@ -1,0 +1,165 @@
+# study-a.sh - offload_dfsa Study A driver (static placement), sourced by testbed-ctl.sh:
+#   ./testbed-ctl.sh offload [--preset oat|quick] [--n N] [--reps R] [--seed S]
+#   bash testbed.sh offload ...            (from the PC; results copied back afterwards)
+#
+# Each configuration: placement (ue | co | edge), kind (sha | yolo), work (MiB for sha),
+# payload (bytes for sha; yolo sends a 640x480 JPEG frame), model (yolo), the UE's CPU
+# quota (ue_app --cpus; 0.63 = 1 core at 1.2 of 1.9 GHz, 0.32 = half of that) and the
+# centraloffice distance (netem, ms one way, both hosts).
+#   preset oat (default): one factor at a time around the default
+#       sha, 24 MiB (~100 ms on a full core), 100 kB, UE 0.63, 5 ms
+#     work 2.4 / 24 / 240 MiB and payload 1 kB / 100 kB / 1 MB: every placement
+#     UE quota 0.32 / 0.63 / 1.0: the UE placement (the servers do not depend on it)
+#     distance 0 / 2 / 5 / 10 ms: the centraloffice placement (the edge's path does not
+#       cross it once the UE is on cuup_e; the UE placement has no network)
+#     YOLOX nano / tiny / s on a 640x480 frame: every placement
+#   preset quick: default sha and YOLOX-tiny, every placement (a check of the chain)
+# Before each run the UE is put on the CU-UP of its placement (co: cuup_co 3585, edge:
+# cuup_e 3586) with reloc-ctl, so the edge placement is really near. A relocation waits for
+# a DU KPM report (~10-60 s), so runs are grouped by CU-UP: per repetition the three
+# placements come in random order, the configurations within each in random order.
+# Per run (results/data/offload_studyA_<date>/NNN_<placement>_<kind>/):
+#   tasks.csv (one line per task, from offload_bench.py), meta.env (configuration, serving
+#   CU-UP, netem, clock offsets, batch start/end), co/ and edge/ (measure.sh: RAPL and CPU
+#   sampler, perf cycles per container, cgroup cpu.stat before/after).
+# At the end: netem off, ue_app back to its quota, ../results/offload_results.py writes the
+# summary and the plots, then DONE.
+
+SA_W=24; SA_B=100000; SA_Q=0.63; SA_D=5      # the default configuration
+
+sa_plan() {       # one configuration per line: placement kind work payload model ue_cpus netem
+  local p w b q d m
+  case $1 in
+    quick)
+      for p in ue co edge; do echo "$p sha $SA_W $SA_B - $SA_Q $SA_D"; echo "$p yolo 0 0 yolox_tiny $SA_Q $SA_D"; done ;;
+    oat)
+      { for p in ue co edge; do
+          for w in 2.4 24 240; do echo "$p sha $w $SA_B - $SA_Q $SA_D"; done
+          for b in 1000 100000 1000000; do echo "$p sha $SA_W $b - $SA_Q $SA_D"; done
+          for m in yolox_nano yolox_tiny yolox_s; do echo "$p yolo 0 0 $m $SA_Q $SA_D"; done
+        done
+        for q in 0.32 0.63 1.0; do echo "ue sha $SA_W $SA_B - $q $SA_D"; done
+        for d in 0 2 5 10; do echo "co sha $SA_W $SA_B - $SA_Q $d"; done
+      } | awk '!seen[$0]++' ;;
+    *) say "unknown preset $1 (oat, quick)"; return 1 ;;
+  esac
+}
+
+sa_relocate() {   # put the UE on CU-UP $1 (3585 cuup_co, 3586 cuup_e); 0 = it is there
+  local want=$1 sv ue cur i
+  sv=$(cucp_serving); read -r ue cur <<< "$sv"
+  [ "$cur" = "$want" ] && return 0
+  say "relocating UE ${ue:-1}: CU-UP ${cur:-?} -> $want (waits for a DU KPM report)"
+  curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE_IP:8095/now?ue=${ue:-1}&target=$want" >/dev/null
+  for i in $(seq 1 60); do
+    sleep 3; sv=$(cucp_serving)
+    [ "${sv#* }" = "$want" ] && { say "UE on CU-UP $want after $((i * 3)) s"; sleep 3; return 0; }
+  done
+  curl -s -m 5 -X POST "http://$CORE_IP:8095/stop" >/dev/null
+  say "the relocation to $want did not complete in 180 s"; return 1
+}
+
+SA_NETEM=""
+sa_netem() {      # distance $1 ms one way on both hosts (0 = off), only when it changes
+  [ "$1" = "$SA_NETEM" ] && return 0
+  local h
+  for h in "$CO" "$EDGE"; do
+    if [ "$1" = 0 ]; then R "$h" "bash ./netem.sh off" >/dev/null; else R "$h" "bash ./netem.sh on $1" >/dev/null; fi || { say "netem $1 failed"; return 1; }
+  done
+  SA_NETEM=$1
+}
+
+sa_ue_ok() {      # eMBB and URLLC pass; otherwise recreate the UE once
+  local s; s=$(slice_pings)
+  case $s in *"eMBB ok"*"URLLC ok"*) return 0 ;; esac
+  say "UE slices: $s -> recreating the UE"
+  R "$CO" "./deploy-ue.sh --restart </dev/null" 2>&1 | filt
+  sleep 5; s=$(slice_pings)
+  case $s in *"eMBB ok"*"URLLC ok"*) say "UE back: $s"; return 0 ;; esac
+  say "UE still without traffic: $s"; return 1
+}
+
+sa_run() {        # one configuration: rep placement kind work payload model ue_cpus netem
+  local rep=$1 pl=$2 kind=$3 work=$4 pay=$5 model=$6 q=$7 d=$8
+  local run dir srv tag oco oed sv t0 t1 args rc
+  SA_IDX=$((SA_IDX + 1))
+  run=$(printf '%03d_%s_%s' "$SA_IDX" "$pl" "$kind"); [ "$model" != - ] && run=${run}_${model#yolox_}
+  dir=$RES/$SA_STUDY/$run
+  sa_ue_ok || { say "$run: skipped (no UE traffic)"; echo "$run skipped no-ue" | R "$CO" "cat >> $RES/$SA_STUDY/runs.txt"; return 2; }
+  case $pl in
+    co)   sa_relocate 3585 || { echo "$run skipped relocation" | R "$CO" "cat >> $RES/$SA_STUDY/runs.txt"; return 1; }
+          srv="--server 192.168.72.135:5555 --dev oaitun_ue1" ;;
+    edge) sa_relocate 3586 || { echo "$run skipped relocation" | R "$CO" "cat >> $RES/$SA_STUDY/runs.txt"; return 1; }
+          srv="--server 192.168.82.135:5555 --dev oaitun_ue1p2" ;;
+    ue)   srv="--server local" ;;
+  esac
+  sa_netem "$d" || return 1
+  R "$CO" "docker update --cpus $q ue_app >/dev/null" || { say "docker update --cpus $q ue_app failed"; return 1; }
+  case $kind in
+    sha)  args="--kind sha --work $work --payload $pay" ;;
+    yolo) args="--kind yolo --model $model --resize 640x480" ;;
+  esac
+  sv=$(cucp_serving); oco=$(offset "$CO"); oed=$(offset "$EDGE")
+  R "$CO" "mkdir -p $dir"
+  tag=sa$(date +%H%M%S)_$SA_IDX
+  R "$CO" "bash app/measure.sh start ${tag}_co ue_app app_co"; R "$EDGE" "bash app/measure.sh start ${tag}_edge app_e"
+  sleep 3                                     # baseline power and CPU before the batch
+  t0=$(R "$CO" "date +%s.%N")
+  R "$CO" "docker exec -u \$(id -u):\$(id -g) ue_app python3 /app/offload_bench.py client $srv --placement $pl $args --n $SA_N --warmup 3 --timeout 30 --out /results/$SA_STUDY/$run/tasks.csv --tag $run" 2>&1 \
+    | tail -1 | sed "s/^/  [rep $rep] /"; rc=${PIPESTATUS[0]}
+  t1=$(R "$CO" "date +%s.%N")
+  sleep 1
+  R "$CO" "bash app/measure.sh stop ${tag}_co $dir/co >/dev/null"
+  R "$EDGE" "bash app/measure.sh stop ${tag}_edge -" | R "$CO" "mkdir -p $dir/edge && tar -C $dir/edge -xf -"
+  printf 'run=%s\nrep=%s\nplacement=%s\nkind=%s\nwork=%s\npayload=%s\nmodel=%s\nue_cpus=%s\nnetem_ms=%s\nn=%s\nwarmup=3\nserving_cuup=%s\noff_co=%s\noff_edge=%s\nt0=%s\nt1=%s\nrc=%s\n' \
+    "$run" "$rep" "$pl" "$kind" "$work" "$pay" "$model" "$q" "$d" "$SA_N" "${sv#* }" "$oco" "$oed" "$t0" "$t1" "$rc" | R "$CO" "cat > $dir/meta.env"
+  echo "$run done" | R "$CO" "cat >> $RES/$SA_STUDY/runs.txt"
+}
+
+sa_cleanup() {
+  trap '' INT TERM HUP
+  say "cleaning up: netem off, ue_app back to its quota"
+  local h; for h in "$CO" "$EDGE"; do R "$h" "bash ./netem.sh off; sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tbm_'; sudo -n pkill -INT -f '[p]erf stat -a -x, -e cycles,instructions --for-each-cgroup'; true" >/dev/null 2>&1; done
+  R "$CO" "[ -f testbed.env ] && . ./testbed.env; docker update --cpus \${UE_APP_CPUS:-1.0} ue_app >/dev/null 2>&1; true"
+}
+
+sa_interrupted() { say "interrupted"; sa_cleanup; exit 130; }
+
+offload_study() {
+  local preset=oat reps=3 seed="" plan blocks b line rep n
+  SA_N=50; SA_IDX=0
+  while [ $# -gt 0 ]; do case $1 in
+    --preset) preset=$2; shift ;; --n) SA_N=$2; shift ;; --reps) reps=$2; shift ;; --seed) seed=$2; shift ;;
+    *) say "unknown option $1"; return 1 ;; esac; shift; done
+  [ "$preset" = quick ] && [ "$SA_N" = 50 ] && SA_N=10
+  need_access
+  plan=$(sa_plan "$preset") || return 1
+  seed=${seed:-$(date +%s)}
+  SA_STUDY=offload_studyA_$(date +%Y%m%d_%H%M%S); R "$CO" "mkdir -p $RES/$SA_STUDY"
+  echo "$plan" | R "$CO" "cat > $RES/$SA_STUDY/plan.txt"
+  printf '{"preset":"%s","n":%s,"reps":%s,"seed":%s,"configs":%s,"started":"%s","git":"%s"}\n' "$preset" "$SA_N" "$reps" "$seed" \
+    "$(echo "$plan" | grep -c .)" "$(date -Is)" "$(git rev-parse --short HEAD 2>/dev/null)" | R "$CO" "cat > $RES/$SA_STUDY/study.json"
+  say "Study A $SA_STUDY: preset $preset, $(echo "$plan" | grep -c .) configurations x $reps, $SA_N tasks each (seed $seed)"
+  trap sa_interrupted INT TERM HUP
+  RANDOM=$seed
+  for rep in $(seq 1 "$reps"); do
+    blocks=$(printf '%s\n' co edge ue | shuf --random-source=<(yes "$seed$rep"))
+    for b in $blocks; do
+      # fd 3: the ssh calls inside sa_run must not read the list
+      while read -r line <&3; do
+        # shellcheck disable=SC2086
+        sa_run "$rep" $line
+      done 3< <(echo "$plan" | awk -v p="$b" '$1 == p' | shuf --random-source=<(yes "$seed$rep$b"))
+    done
+  done
+  trap - INT TERM HUP
+  sa_cleanup
+  say "analysis"
+  if R "$CO" "python3 -c 'import matplotlib' 2>/dev/null"; then
+    R "$CO" "python3 ../results/offload_results.py $RES/$SA_STUDY" || say "analysis failed (the runs are complete anyway)"
+  else
+    R "$CO" "python3 ../results/offload_results.py $RES/$SA_STUDY --no-plots" || say "analysis failed"
+  fi
+  R "$CO" "printf 'finished %s\nruns %s\n' \"\$(date -Is)\" \"\$(grep -c ' done' $RES/$SA_STUDY/runs.txt)\" > $RES/$SA_STUDY/DONE"
+  say "saved: centraloffice:DFS/results/data/$SA_STUDY (DONE written)"
+}

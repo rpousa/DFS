@@ -52,3 +52,31 @@ So the UE's speed is set by a CPU quota instead:
 - `docker update --cpus X ue_app` changes it at run time.
 
 The two differ in one way: a quota makes the task run in bursts within each 100 ms period, whereas a slower clock would stretch it evenly. Over a task of ≥ 50 ms the averages are the same. The Study A driver sets the quota per configuration and reads `nr_throttled` from the cgroup.
+
+## Study A driver
+
+```bash
+bash testbed.sh --detach offload                  # preset oat: 29 configurations x 3 repetitions, 50 tasks each (~1 h)
+bash testbed.sh offload --preset quick --reps 1   # 6 configurations, 10 tasks each: a check of the whole chain (~5 min)
+```
+
+The driver is `study-a.sh`, sourced by `testbed-ctl.sh offload`. Options: `--n` tasks per run, `--reps`, `--seed`. Results go to `../results/data/offload_studyA_<date>/`.
+
+**Configurations (preset `oat`).** One factor at a time around the default: sha, 24 MiB (~100 ms on a full core), 100 kB payload, UE quota 0.63, 5 ms distance.
+- **work** 2.4 / 24 / 240 MiB and **payload** 1 kB / 100 kB / 1 MB, on every placement;
+- **UE quota** 0.32 / 0.63 / 1.0, on the UE placement only;
+- **distance** 0 / 2 / 5 / 10 ms, on the centraloffice placement only;
+- **YOLOX** nano / tiny / s on a 640x480 frame, on every placement.
+
+**Per run.**
+- **The UE's CU-UP matches the placement:** `cuup_co` for co, `cuup_e` for edge. Relocations wait for a DU KPM report, so runs are grouped by placement, in random order, with the configurations shuffled within each group.
+- **Settings:** the netem distance on both hosts, and the UE quota (`docker update --cpus`).
+- **Measured:** `measure.sh` records, on the centraloffice and the edge, RAPL and host CPU at 10 Hz, perf cycles per container, and the cgroup `cpu.stat` of `ue_app` and the server. Before each batch there are 3 s of idle baseline.
+- **The batch:** 3 warm-up tasks, then N tasks.
+
+**At the end.** netem is switched off and `ue_app` goes back to its quota. Then `../results/offload_results.py` writes `plots/`:
+- `runs.csv` and `configs.csv`;
+- `summary.md`;
+- figures: time against work, payload, UE quota and distance; YOLOX per model; and where the time goes at the default.
+
+After that comes `DONE`, and `testbed.sh` copies the folder to the PC. A Ctrl-C cleans up: netem off, quota back, samplers stopped. With `--detach`, closing the terminal does not stop the study.

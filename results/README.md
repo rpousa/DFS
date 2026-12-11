@@ -7,6 +7,7 @@ Everything about the testbed's results: the data, and the code that analyses, pl
 ```
 results/
   cuup_results.py     analysis, summary tables and comparison plots (any host or PC)
+  offload_results.py  offload_dfsa Study A: per-run and per-configuration tables, figures
   fetch-results.sh    PC: copy saved campaigns from the centraloffice into data/
   data/               the results (not in git), same layout on the centraloffice and on the PC
     campaign_<date>/          testbed-ctl.sh campaign or run
