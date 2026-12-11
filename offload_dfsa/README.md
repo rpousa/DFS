@@ -13,7 +13,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) **done** 10 Dec with the CRIU fix in `criu_tun/`: frozen 1.25 s, eMBB gap 1.20 s, PFCP association kept |
-| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | **started** 10 Dec: app, placements, netem, smoke test ready; driver next |
+| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | **started** 10 Dec: app, placements, netem; smoke test **done** 11 Dec (all placements answer); driver next |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
 
@@ -174,7 +174,20 @@ What is ready:
 
 Tested in the workspace on containers in the same layout (shared namespaces, interfaces named like the UE's tunnels, bound with `--dev`): every placement and kind, retries across a server restart, recreating `ue_app` after `ue_0`, and the deploy/down/testbed-ctl plumbing in the simulation harness. `netem.sh` could only be tested for its logic: the workspace kernel has no `netem`, while the hosts do (step 0).
 
-Next: run the smoke test on the testbed. Then the Study A driver: configurations, UE quota, relocation to the placement's CU-UP, netem, `perf` cycles per container, RAPL, analysis in `../results/`.
+**Smoke test, 11 Dec 12:09** (`offload_smoke_20261211_120943`; UE served by `cuup_co`, no netem, UE at full speed). Medians of 20 tasks:
+
+| | UE (local) | centraloffice (eMBB) | edge (URLLC, via cuup_co) |
+|---|---|---|---|
+| app RTT, no compute | | 9.9 ms | 10.0 ms |
+| sha 40 MiB, 100 kB payload: total | 175 ms | 235 ms (net 73, compute 158) | 230 ms (net 75, compute 155) |
+| YOLOX-tiny, 65.7 kB frame: total | 147 ms | 205 ms (net 58, compute 147) | 202 ms (net 61, compute 141) |
+
+- **Calibration** (one core each, full speed): sha 4.07 (UE, CPU 14), 4.45 (centraloffice, CPU 15) and 3.98 ms/MiB (edge, CPU 16); YOLOX-tiny 145–151 ms. No SHA instructions on the Xeon D, so ~7x slower than in the workspace. CPU 15 is ~10% slower: its sibling CPU 1 carries the centraloffice's housekeeping (UPF, CU-UP), which matters when comparing compute times.
+- **As expected at full UE speed, local wins**: the UE has the same core as the servers, and offloading only adds the network (~60–75 ms for 65–100 kB: ~10 ms RTT plus the uplink at ~18 Mbit/s). The crossover needs the UE quota (0.63, 0.5 core), more work per task or less payload: that is Study A.
+- **Edge and centraloffice look the same**, as the plan predicted: the UE was on `cuup_co` (so the edge path also crosses to the centraloffice) and there was no netem. The driver relocates the UE per placement and sets the distance.
+- All 120 tasks ok, no retries; occasional radio RTT spikes to 55–100 ms (the p95s).
+
+Next: the Study A driver: configurations, UE quota, relocation to the placement's CU-UP, netem, `perf` cycles per container, RAPL, analysis in `../results/`.
 
 ## Switching the testbed to this folder
 
