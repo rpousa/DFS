@@ -32,6 +32,7 @@
 #   offload-smoke [N]   step 1 first check: N tasks (20) per placement (ue, co, edge), sha + yolo,
 #                 with the serving CU-UP and netem recorded; results/data/offload_smoke_<date>
 #   netem MS [JITTER] | off | status   emulated centraloffice <-> edge distance, MS one way (netem.sh)
+#   pull          git pull on the core, the centraloffice and the edge
 #   offload [--preset oat|quick] [--n N] [--reps R] [--seed S]   Study A (app/study-a.sh):
 #                 every configuration on its placement's CU-UP, with UE quota, netem, cycles,
 #                 energy; results/data/offload_studyA_<date> with summary and figures
@@ -256,9 +257,13 @@ CAMP=""; IDX=0; LOAD=""; SETTLE=20
 cucp_serving() {
   docker logs cucp 2>&1 | awk '
     /Accepting new CU-UP ID/        { s = $0; sub(/.*CU-UP ID /, "", s); c = s + 0; sub(/.*assoc_id /, "", s); id[s + 0] = c; next }
+    # a relocation names both CU-UPs with their assoc_ids: the map survives a truncated or rotated log
+    /PDU session\(s\) from gNB-CU-UP ID/ { s = $0; sub(/.*from gNB-CU-UP ID /, "", s); a = s + 0; sub(/[^(]*\(assoc_id /, "", s); id[s + 0] = a
+                                      sub(/.*to gNB-CU-UP ID /, "", s); b = s + 0; sub(/[^(]*\(assoc_id /, "", s); id[s + 0] = b; next }
     /rebound to returning CU-UP ID/ { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*CU-UP ID /, "", s); cur[u] = s + 0; last = u; next }
     /is already served by CU-UP ID/ { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*CU-UP ID /, "", s); cur[u] = s + 0; last = u; next }
     /using CU-UP assoc_id/          { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*assoc_id /, "", s); if ((s + 0) in id) cur[u] = id[s + 0]; last = u; next }
+    /stays on gNB-CU-UP assoc_id/   { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*assoc_id /, "", s); if ((s + 0) in id) cur[u] = id[s + 0]; last = u; next }
     /CU-UP binding assoc_id/        { s = $0; sub(/.*UE /, "", s); u = s + 0; sub(/.*=> /, "", s); if ((s + 0) in id) cur[u] = id[s + 0]; last = u; next }
     END { if (last != "" && cur[last] != "") print last, cur[last] }'
 }
@@ -409,5 +414,7 @@ case "${1:-}" in
   offload-smoke) shift; need_access; offload_smoke "${1:-20}" ;;
   netem) shift; need_access; for h in "$CO" "$EDGE"; do R "$h" "bash ./netem.sh ${*:-status}"; done ;;
   offload) shift; . ./app/study-a.sh; offload_study "$@" ;;
-  *) sed -n 2,49p "$HERE/${0##*/}"; exit 1 ;;
+  pull) need_access; say "git pull: core"; git pull -q; say "centraloffice"; R "$CO" "git pull -q"; say "edge"; R "$EDGE" "git pull -q"
+        say "at $(git rev-parse --short HEAD) / $(R "$CO" "git rev-parse --short HEAD") / $(R "$EDGE" "git rev-parse --short HEAD")" ;;
+  *) sed -n 2,50p "$HERE/${0##*/}"; exit 1 ;;
 esac

@@ -1,6 +1,8 @@
 # study-a.sh - offload_dfsa Study A driver (static placement), sourced by testbed-ctl.sh:
 #   ./testbed-ctl.sh offload [--preset oat|quick] [--n N] [--reps R] [--seed S]
-#   bash testbed.sh offload ...            (from the PC; results copied back afterwards)
+#   bash testbed.sh --detach offload ...   (from the PC: keeps running if the PC's ssh drops;
+#                                           the results are copied back when it ends)
+# The centraloffice and the edge must have this version: ./testbed-ctl.sh pull.
 #
 # Each configuration: placement (ue | co | edge), kind (sha | yolo), work (MiB for sha),
 # payload (bytes for sha; yolo sends a 640x480 JPEG frame), model (yolo), the UE's CPU
@@ -49,7 +51,8 @@ sa_relocate() {   # put the UE on CU-UP $1 (3585 cuup_co, 3586 cuup_e); 0 = it i
   local want=$1 sv ue cur i
   sv=$(cucp_serving); read -r ue cur <<< "$sv"
   [ "$cur" = "$want" ] && return 0
-  say "relocating UE ${ue:-1}: CU-UP ${cur:-?} -> $want (waits for a DU KPM report)"
+  # unknown (log truncated): ask anyway; if the UE is there already the CU-CP says so
+  say "relocating UE ${ue:-1}: CU-UP ${cur:-unknown} -> $want (waits for a DU KPM report)"
   curl -s -m 5 -X POST -H 'Accept: application/json' "http://$CORE_IP:8095/now?ue=${ue:-1}&target=$want" >/dev/null
   for i in $(seq 1 60); do
     sleep 3; sv=$(cucp_serving)
@@ -133,6 +136,13 @@ offload_study() {
     *) say "unknown option $1"; return 1 ;; esac; shift; done
   [ "$preset" = quick ] && [ "$SA_N" = 50 ] && SA_N=10
   need_access
+  # the hosts run this folder's scripts: they must have pulled this version
+  local h miss=0
+  for h in "$CO" "$EDGE"; do
+    R "$h" "test -f app/measure.sh && test -f app/offload_bench.py" || { say "$h has no app/measure.sh: git pull there first (./testbed-ctl.sh pull)"; miss=1; }
+  done
+  R "$CO" "test -f ../results/offload_results.py" || { say "the centraloffice has no results/offload_results.py: ./testbed-ctl.sh pull"; miss=1; }
+  [ $miss = 0 ] || return 1
   plan=$(sa_plan "$preset") || return 1
   seed=${seed:-$(date +%s)}
   SA_STUDY=offload_studyA_$(date +%Y%m%d_%H%M%S); R "$CO" "mkdir -p $RES/$SA_STUDY"
