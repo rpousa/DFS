@@ -13,7 +13,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) **done** 10 Dec with the CRIU fix in `criu_tun/`: frozen 1.25 s, eMBB gap 1.20 s, PFCP association kept |
-| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | |
+| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | **started** 10 Dec: app, placements, netem, smoke test ready; driver next |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
 
@@ -154,6 +154,27 @@ bash testbed.sh upf-restore                   # PC (or ./testbed-ctl.sh upf-rest
   | tun0 | **nothing to repair**: the OAI UPF's tun0 is persistent (`persist on`), so it stayed in the holder's netns with 12.1.1.1/24 and the routes to 12/13/14.1.1.0/24, and CRIU re-attached the UPF to it (`tun0 is in an external net namespace, attaching with flags 0x1001`) |
 
 **Exit test met.** The UPF can be checkpointed and restored on the same host with the patched CRIU, in about the time of the CU-UP alone (1.16 s, 11 MB). For moving it across hosts (step 2), the target has no tun0: CRIU then creates it again without addresses; the target's holder should create the persistent tun0 with the UPF's address and routes beforehand (the self-test's case B), so nothing is left to repair.
+
+## Step 1: the app and its placements
+
+Decided 10 Dec, with the plan's proposals:
+- **Workload:** both kinds, synthetic (`sha`) for the sweeps and object detection (YOLOX) for credibility and app state.
+- **UE emulation:** 1 core, plus a 0.5-core variant, and modelled phone energy reported next to the Xeon numbers.
+- **Distances:** 0, 2, 5 and 10 ms one way.
+- **App state in H:** both, stateless and warm standby.
+- **UE power model:** one published model (3GPP TR 38.840 is a candidate), with sensitivity bounds.
+
+The UE's 1.2 GHz is emulated with a CPU quota, not with the clock, because CPU 14 shares its core with CPU 0 (see [`app/README.md`](app/README.md)).
+
+What is ready:
+- **`app/offload_bench.py`:** one server/client for three task kinds (`sha`, `matmul`, `yolo` with YOLOX nano/tiny/s), timed per step, with retries.
+- **Placements:** `ue_app` in `ue_0`'s namespace (CPU 14), `app_co` behind eMBB (CPU 15), `app_e` behind URLLC on the edge (CPU 16). They are started by the deploy scripts (compose profile `apps`).
+- **`netem.sh`:** emulated distance between the centraloffice and the edge, on both hosts (`testbed.sh netem 5`, `netem off`).
+- **`testbed.sh app-build`, `app`, `offload-smoke [N]`:** build the image, check the apps (and the app RTT through each slice), and run the first end-to-end check. The smoke results go to `offload_smoke_<date>/`, with the serving CU-UP and the netem state.
+
+Tested in the workspace on containers in the same layout (shared namespaces, interfaces named like the UE's tunnels, bound with `--dev`): every placement and kind, retries across a server restart, recreating `ue_app` after `ue_0`, and the deploy/down/testbed-ctl plumbing in the simulation harness. `netem.sh` could only be tested for its logic: the workspace kernel has no `netem`, while the hosts do (step 0).
+
+Next: run the smoke test on the testbed. Then the Study A driver: configurations, UE quota, relocation to the placement's CU-UP, netem, `perf` cycles per container, RAPL, analysis in `../results/`.
 
 ## Switching the testbed to this folder
 

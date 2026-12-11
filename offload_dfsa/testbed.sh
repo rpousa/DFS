@@ -9,6 +9,7 @@
 #   bash testbed.sh campaign -n 3 [-s "reloc cr mig back"] [--load 50M] [--settle 20]
 #   bash testbed.sh checks [--uplink] | upf-dump | upf-restore | tun-probe    offload_dfsa steps 0, 0b
 #   bash testbed.sh criu-tun [--install|--status|--uninstall]    CRIU with the tun fix (criu_tun/)
+#   bash testbed.sh app-build | app | offload-smoke [N] | netem MS|off|status    offload_dfsa step 1
 #   bash testbed.sh --detach campaign -n 10
 #        starts it on the core in the background: closing MobaXterm or losing the VPN does
 #        not stop it. Its log is followed here (Ctrl-C only stops following); the results
@@ -42,17 +43,17 @@ while [ $# -gt 0 ]; do
   case $1 in
     --detach) DETACH=1; shift ;;
     --no-fetch) FETCH=0; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { sed -n '2,20p' "$0"; exit 1; }
+[ $# -gt 0 ] || { sed -n '2,21p' "$0"; exit 1; }
 ARGS=""                                # quoted for the core's shell, so -s "cr mig" stays one argument
 for a in "$@"; do
   case $a in ''|*[!A-Za-z0-9_./:=,+@%-]*) a="'${a//\'/\'\\\'\'}'" ;; esac
   ARGS="$ARGS $a"
 done
-case $1 in campaign|run|checks|upf-dump|upf-restore|tun-probe) RESULTS=1 ;; *) RESULTS=0 ;; esac
+case $1 in campaign|run|checks|upf-dump|upf-restore|tun-probe|offload-smoke) RESULTS=1 ;; *) RESULTS=0 ;; esac
 
 say "on the core: ./testbed-ctl.sh$ARGS"
 if [ $DETACH = 1 ]; then

@@ -124,7 +124,7 @@ SVCS=$(docker compose -f "$COMPOSE_FILE" config --services 2>/dev/null | tr '\n'
 if [ -n "$SVCS" ] && docker compose -f "$COMPOSE_FILE" ps -q $SVCS 2>/dev/null | grep -q .; then
     print_warn "Containers already running"
     read -p "Stop and restart? (y/N): " -n 1 -r || REPLY=""; echo
-    [[ $REPLY =~ ^[Yy]$ ]] && docker compose -f "$COMPOSE_FILE" down
+    [[ $REPLY =~ ^[Yy]$ ]] && docker compose -f "$COMPOSE_FILE" --profile apps down
 fi
 
 print_info "Pre-flight checks passed!"
@@ -162,6 +162,10 @@ echo ""
 # Stage 2/5: UPF_co + ext_dn_co
 print_stage "Stage 2/5: Starting UPF_co and ext_dn_co..."
 docker compose -f "$COMPOSE_FILE" up -d upf_co ext_dn_co
+# offload_dfsa server app_co (app/), in ext_dn_co's namespace: recreated with it. The image
+# is built here the first time (a few minutes); a failure does not stop the deploy.
+docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate app_co \
+    || print_warn "app_co did not start (image offload-bench: ./testbed-ctl.sh app-build)"
 wait_for_service "upf_co" 30
 wait_for_service "ext_dn_co" 30
 sleep 5

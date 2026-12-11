@@ -456,6 +456,23 @@ services:
              /tini -sv -- /opt/oai-gnb/bin/entrypoint.sh /opt/oai-gnb/bin/nr-cuup -O /opt/oai-gnb/etc/gnb.conf 2>&1 |
              stdbuf -oL tee /opt/oai-gnb/logs/cuup_co_stdout.log"
 
+  # ==========================================
+  # offload_dfsa app (app/): the edge server, in ext_dn_e's network namespace: the UE
+  # reaches it at 192.168.82.135:5555 through its URLLC session (upf_e). CPU 16, the only
+  # edge CPU with a free sibling (the DU is on 3-15). Profile "apps", as on the centraloffice.
+  # ==========================================
+  app_e:
+    profiles: ["apps"]
+    image: offload-bench:latest
+    build: ./app
+    container_name: app_e
+    network_mode: "service:ext_dn_e"
+    cpuset: "${EDGE_APP_CPU:-16}"
+    cpus: ${EDGE_APP_CPUS:-1.0}
+    volumes:
+      - ./app:/app:ro
+    command: ["python3", "/app/offload_bench.py", "serve", "--port", "5555"]
+
 networks:
   # cuup_co migrated from the centraloffice (same subnet as there)
   cuup_net:

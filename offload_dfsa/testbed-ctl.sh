@@ -27,6 +27,11 @@
 #                 throw-away containers on the centraloffice, testbed untouched; tun_probe_<date>
 #   criu-tun [--install|--status|--uninstall]   build CRIU 4.3 with the tun fix (criu_tun/)
 #                 on the centraloffice and the edge, self-test it; --install puts it in /usr/local/sbin
+#   app-build     build the offload-bench image (app/) on the centraloffice and the edge
+#   app           the apps: ue_app, app_co, app_e running? app RTT from the UE to both servers
+#   offload-smoke [N]   step 1 first check: N tasks (20) per placement (ue, co, edge), sha + yolo,
+#                 with the serving CU-UP and netem recorded; results/data/offload_smoke_<date>
+#   netem MS [JITTER] | off | status   emulated centraloffice <-> edge distance, MS one way (netem.sh)
 # Stacks started from another folder (another compose project, e.g. the old
 # distributed_deployment_usrp) are brought down too: compose-down.sh.
 #
@@ -101,8 +106,8 @@ down() {
   say "stopping the relocation log agents"
   R "$EDGE" "bash ./reloc_agent.sh stop" 2>/dev/null; R "$CO" "bash ./reloc_agent.sh stop" 2>/dev/null; bash ./reloc_agent.sh stop 2>/dev/null
   say "stopping edge, centraloffice, core (cadvisor and node_exporter stay)"
-  R "$EDGE" "bash ./compose-down.sh docker-compose-edge.yml --profile migrate" 2>&1 | lastline
-  R "$CO" "bash ./compose-down.sh docker-compose-centraloffice.yml" 2>&1 | lastline
+  R "$EDGE" "bash ./compose-down.sh docker-compose-edge.yml --profile migrate --profile apps" 2>&1 | lastline
+  R "$CO" "bash ./compose-down.sh docker-compose-centraloffice.yml --profile apps" 2>&1 | lastline
   bash ./compose-down.sh docker-compose-core.yml 2>&1 | lastline
 }
 lastline() { awk '/^\[down\]/ {print; next} {l = $0} END {if (l != "") print l}'; }
@@ -117,6 +122,28 @@ checks() {        # offload_dfsa step 0 (step0_checks/run-checks.sh), reports co
     && R "$CO" "touch $RES/${d##*/}/DONE" \
     && say "copied to the centraloffice: DFS/results/data/${d##*/} (bash testbed.sh fetches it to the PC)" \
     || say "copy to the centraloffice failed: the reports are on the core in $d"
+  return $rc
+}
+apps() {          # offload_dfsa apps: running, and the app RTT from the UE through each slice
+  say "apps: ue_app $(cstate "$CO" ue_app), app_co $(cstate "$CO" app_co), app_e $(cstate "$EDGE" app_e)"
+  R "$CO" "docker exec ue_app python3 /app/offload_bench.py ping --server 192.168.72.135:5555 --dev oaitun_ue1 --n 10 2>&1 | tail -1 | cut -c1-90" | sed 's/^/    co   (eMBB)  /'
+  R "$CO" "docker exec ue_app python3 /app/offload_bench.py ping --server 192.168.82.135:5555 --dev oaitun_ue1p2 --n 10 2>&1 | tail -1 | cut -c1-90" | sed 's/^/    edge (URLLC) /'
+}
+offload_smoke() { # offload_dfsa step 1 first check, on the centraloffice, plus what the run depends on
+  local before d sv
+  before=$(R "$CO" "ls -d $RES/offload_smoke_* 2>/dev/null | tail -1")
+  sv=$(cucp_serving)
+  say "UE served by CU-UP ${sv#* } (3585 cuup_co, 3586 cuup_e); netem: $(R "$CO" "bash ./netem.sh status 2>&1 | head -1 | sed 's/.*: //'")"
+  [ "${sv#* }" = 3585 ] && say "note: with cuup_co the edge placement's URLLC traffic goes edge -> centraloffice -> edge"
+  R "$CO" "bash app/offload-smoke.sh $1"; local rc=$?
+  d=$(R "$CO" "ls -d $RES/offload_smoke_* 2>/dev/null | tail -1")
+  [ -n "$d" ] && [ "$d" != "$before" ] || return 1
+  R "$EDGE" "docker exec app_e python3 /app/offload_bench.py calibrate --kind sha --work 16 --seconds 2; docker exec app_e python3 /app/offload_bench.py calibrate --kind yolo --model yolox_tiny --seconds 3" 2>&1 \
+    | R "$CO" "cat > $d/calibrate_edge.json"
+  R "$CO" "sed 's/^/  edge /' $d/calibrate_edge.json"
+  printf 'serving_cuup=%s\nnetem_co=%s\nnetem_edge=%s\n' "${sv#* }" "$(R "$CO" "bash ./netem.sh status 2>&1 | head -1")" "$(R "$EDGE" "bash ./netem.sh status 2>&1 | head -1")" \
+    | R "$CO" "cat > $d/context.env"
+  R "$CO" "touch $d/DONE"
   return $rc
 }
 upf_restore() {   # offload_dfsa step 0b(2) (step0b_upf_criu/upf-restore-test.sh) on the centraloffice + the SMF's log
@@ -158,6 +185,7 @@ status() {
   say "edge:  $(R "$EDGE" 'docker ps -q | wc -l') containers, du_e1 $(cstate "$EDGE" du_e1)"
   say "cuup_co: co $(cstate "$CO" cuup_co), edge $(cstate "$EDGE" cuup_co)  -> runs on $(where_cuup)"
   say "slices: $(slice_pings)"
+  say "apps: ue_app $(cstate "$CO" ue_app), app_co $(cstate "$CO" app_co), app_e $(cstate "$EDGE" app_e)"
   local left; left=$(R "$CO" "pgrep -fc '[m]etrics-sampler.sh /tmp/tb'; docker exec ue_0 pgrep -fc 'ping -D -i 0.01'" 2>/dev/null | awk '{n+=$1} END {print n+0}')
   [ "${left:-0}" -gt 0 ] 2>/dev/null && say "leftover samplers/pings on the centraloffice: $left (./testbed-ctl.sh stop)"
   say "reloc-ctl: $(curl -s -m 3 http://$CORE_IP:8095/status | grep -o '"cuup": [0-9]*' | head -1)"
@@ -371,5 +399,11 @@ case "${1:-}" in
              R "$CO" "d=\$(ls -d $RES/tun_probe_* 2>/dev/null | tail -1); [ -n \"\$d\" ] && touch \"\$d/DONE\""; exit $rc ;;
   criu-tun) shift; need_access; rc=0
             for h in "$CO" "$EDGE"; do say "== $h"; R "$h" "bash criu_tun/build-criu.sh $*" || rc=1; done; exit $rc ;;
-  *) sed -n 2,41p "$HERE/${0##*/}"; exit 1 ;;
+  app-build) need_access; rc=0
+             R "$CO" "./dc.sh -f docker-compose-centraloffice.yml --profile apps build ue_app 2>&1 | tail -5" || rc=1
+             R "$EDGE" "./dc.sh -f docker-compose-edge.yml --profile apps build app_e 2>&1 | tail -5" || rc=1; exit $rc ;;
+  app) apps ;;
+  offload-smoke) shift; need_access; offload_smoke "${1:-20}" ;;
+  netem) shift; need_access; for h in "$CO" "$EDGE"; do R "$h" "bash ./netem.sh ${*:-status}"; done ;;
+  *) sed -n 2,46p "$HERE/${0##*/}"; exit 1 ;;
 esac

@@ -210,6 +210,8 @@ Phase 0 decides whether M can move the UPF. If the UPF does not survive CRIU, M 
 
 ## 11. Decisions needed before Phase 1
 
+**Decided 10 Dec 2026: the proposals below, all of them.** The UE's 1.2 GHz is emulated with a CPU quota (0.63 of a core), because CPU 14 shares its physical core with CPU 0, which runs at full clock; a frequency cap on 14 alone would not hold. Step 1 status: `offload_dfsa/README.md`.
+
 1. **Workload:** the synthetic task only, or synthetic plus real object detection (recommended: both; the synthetic one for sweeps, the real one for credibility and app state).
 2. **UE device emulation:** CPU budget and frequency cap; whether to report modelled phone energy (recommended) next to the measured Xeon numbers.
 3. **Distances** to emulate for the centraloffice (proposed: 0, 2, 5, 10 ms one way).

@@ -372,6 +372,43 @@ services:
 # Networks Configuration
 # ==========================================
 
+  # ==========================================
+  # offload_dfsa apps (app/): the UE side and the centraloffice server
+  # image offload-bench (app/Dockerfile, built on first use); the code is mounted from
+  # the repo, so git pull + a restart update it. Profile "apps": a plain "up" or
+  # "up --no-start" leaves them out (a failed image build cannot stop a deploy); the deploy
+  # scripts start them by name, compose-down.sh/testbed-ctl.sh down pass --profile apps.
+  # ==========================================
+  # ue_app: the UE's app, in ue_0's network namespace (its slice tunnels oaitun_ue1*),
+  # on its own core. Idle; the client runs in it with docker exec (testbed-ctl.sh offload).
+  # deploy-ue.sh recreates it after ue_0 (a new ue_0 is a new namespace).
+  ue_app:
+    profiles: ["apps"]
+    image: offload-bench:latest
+    build: ./app
+    container_name: ue_app
+    network_mode: "service:ue_0"
+    cpuset: "${UE_APP_CPU:-14}"
+    cpus: ${UE_APP_CPUS:-1.0}          # the UE's CPU budget; the driver changes it with docker update
+    volumes:
+      - ./app:/app:ro
+      - ../results/data:/results
+    entrypoint: ["sleep", "infinity"]
+
+  # app_co: the centraloffice server, in ext_dn_co's network namespace: the UE reaches it
+  # at 192.168.72.135:5555 through its eMBB session (upf_co)
+  app_co:
+    profiles: ["apps"]
+    image: offload-bench:latest
+    build: ./app
+    container_name: app_co
+    network_mode: "service:ext_dn_co"
+    cpuset: "${CO_APP_CPU:-15}"
+    cpus: ${CO_APP_CPUS:-1.0}
+    volumes:
+      - ./app:/app:ro
+    command: ["python3", "/app/offload_bench.py", "serve", "--port", "5555"]
+
 networks:
   core_net:
     driver: bridge

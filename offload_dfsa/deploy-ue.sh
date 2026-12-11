@@ -71,6 +71,11 @@ else
 fi
 echo ""
 
+# offload_dfsa UE app (app/): in ue_0's namespace, so recreated whenever ue_0 may be new
+docker compose -f "$COMPOSE_FILE" up -d --no-deps --force-recreate ue_app >/dev/null 2>&1 \
+    && print_info "ue_app (offload-bench client) recreated in ue_0's namespace" \
+    || print_warn "ue_app did not start (image offload-bench: ./testbed-ctl.sh app-build)"
+
 print_stage "Stage 4/4: per-slice datapaths"
 docker exec ue_0 ping -c2 -W2 -I oaitun_ue1   192.168.72.135 >/dev/null 2>&1 \
     && print_info "  ✓ eMBB  → ext_dn_co   (this machine)" || print_warn "  ✗ eMBB  → ext_dn_co"
