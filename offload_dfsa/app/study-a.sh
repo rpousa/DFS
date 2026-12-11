@@ -53,6 +53,7 @@ sa_relocate() {   # put the UE on CU-UP $1 (3585 cuup_co, 3586 cuup_e); 0 = it i
   local want=$1 sv ue cur i try rc=1
   sv=$(cucp_serving); read -r ue cur <<< "$sv"
   [ "$cur" = "$want" ] && return 0
+  [ "${SA_NOKPM:-0}" = 1 ] && { say "no relocation to $want: the E2/KPM path is stuck (see above)"; return 1; }
   R "$CO" "docker exec -d ue_0 ping -i 0.05 -I oaitun_ue1 192.168.72.135; docker exec -d ue_0 ping -i 0.05 -I oaitun_ue1p2 192.168.82.135" >/dev/null 2>&1
   for try in 1 2; do
     # unknown (log truncated): ask anyway; if the UE is there already the CU-CP says so
@@ -61,6 +62,17 @@ sa_relocate() {   # put the UE on CU-UP $1 (3585 cuup_co, 3586 cuup_e); 0 = it i
     for i in $(seq 1 30); do
       sleep 3; sv=$(cucp_serving)
       [ "${sv#* }" = "$want" ] && { say "UE on CU-UP $want after $((i * 3)) s"; rc=0; break 2; }
+      # the trigger's per-slice progress fills from the DU's KPM reports; still empty after
+      # 75 s means no report reaches it (RIC or E2 agent stuck): retrying will not help
+      if [ $i = 25 ] && [ "$(curl -s -m 3 "http://$CORE_IP:8095/status" | python3 -c '
+import sys, json
+d = json.load(sys.stdin); r = (d.get("runs") or [{}])[0]
+fresh = [p for p in d.get("progress") or [] if (p.get("tstamp") or 0) >= (r.get("started") or 0)]
+print("stuck" if r.get("state") == "armed" and not fresh else "ok")' 2>/dev/null)" = stuck ]; then
+        say "the trigger has had no KPM report from the DU in 75 s: the E2/KPM path is stuck"
+        say "  fix: ssh to the core, docker restart flexric, wait 1 min, ./testbed-ctl.sh run reloc; else ./testbed-ctl.sh up --fresh"
+        SA_NOKPM=1; break 2
+      fi
     done
     # why not: reloc-ctl's view of the run, and its log, before stopping the trigger
     say "no relocation to $want within 90 s; reloc-ctl run: $(curl -s -m 3 "http://$CORE_IP:8095/status" | python3 -c '
