@@ -188,6 +188,14 @@ echo ""
 
 # Stage 4/8: Flexric
 print_stage "Stage 4/8: Flexric..."
+# FlexRIC's logs live on the core's disk (logs/flexric): kpm_moni_xapp.log grows ~1 MB per
+# 10 min, the relocation trigger writes one log per run. Keep the last 20 MB of each big
+# log and the trigger logs of the last 3 days (the core's disk ran full on 11 Dec).
+for f in logs/flexric/*.log; do
+    [ -f "$f" ] && [ "$(stat -c %s "$f")" -gt 209715200 ] && \
+        sudo -n sh -c "tail -c 20M '$f' > '$f.tmp' && mv '$f.tmp' '$f'" 2>/dev/null
+done
+sudo -n find logs/flexric -name 'reloc_ctl_run_*.log' -mtime +3 -delete 2>/dev/null
 docker compose -f "$COMPOSE_FILE" up -d flexric
 wait_for_service "flexric" 30
 print_info "Waiting for FlexRIC to bind E2AP sockets..."
