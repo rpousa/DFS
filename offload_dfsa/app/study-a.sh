@@ -62,8 +62,16 @@ sa_relocate() {   # put the UE on CU-UP $1 (3585 cuup_co, 3586 cuup_e); 0 = it i
       sleep 3; sv=$(cucp_serving)
       [ "${sv#* }" = "$want" ] && { say "UE on CU-UP $want after $((i * 3)) s"; rc=0; break 2; }
     done
+    # why not: reloc-ctl's view of the run, and its log, before stopping the trigger
+    say "no relocation to $want within 90 s; reloc-ctl run: $(curl -s -m 3 "http://$CORE_IP:8095/status" | python3 -c '
+import sys, json
+r = (json.load(sys.stdin).get("runs") or [{}])[0]
+print("id %s state %s fired %s acked %s complete %s" % (r.get("id"), r.get("state"), r.get("fired"), r.get("acked"), r.get("complete")))' 2>/dev/null)"
+    { echo "== $(date -Is) relocation to $want, try $try"; curl -s -m 3 "http://$CORE_IP:8095/status"; echo
+      docker exec flexric sh -c 'tail -25 /usr/local/etc/flexric_logs/reloc_ctl.log' 2>&1
+      docker logs --since 100s cucp 2>&1 | grep -iE "reloc|CU-UP|RC Control|served" | tail -10; } | R "$CO" "cat >> $RES/$SA_STUDY/relocation_failures.txt"
+    docker exec flexric sh -c 'tail -6 /usr/local/etc/flexric_logs/reloc_ctl.log' 2>&1 | sed 's/^/    /'
     curl -s -m 5 -X POST "http://$CORE_IP:8095/stop" >/dev/null
-    say "no relocation to $want within 90 s (reloc-ctl: $(curl -s -m 3 "http://$CORE_IP:8095/status" | grep -o '"state": "[a-z_]*"' | head -1))"
   done
   R "$CO" "docker exec ue_0 pkill -f 'ping -i 0.05 -I oaitun_ue1'" >/dev/null 2>&1
   [ $rc = 0 ] && sleep 3
