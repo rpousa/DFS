@@ -33,7 +33,7 @@
 #                 with the serving CU-UP and netem recorded; results/data/offload_smoke_<date>
 #   netem MS [JITTER] | off | status   emulated centraloffice <-> edge distance, MS one way (netem.sh)
 #   pull          git pull on the core, the centraloffice and the edge
-#   offload [--preset oat|quick] [--n N] [--reps R] [--seed S]   Study A (app/study-a.sh):
+#   offload [--preset oat|quick] [--n N] [--reps R] [--seed S] [--only co,edge,ue]   Study A:
 #                 every configuration on its placement's CU-UP, with UE quota, netem, cycles,
 #                 energy; results/data/offload_studyA_<date> with summary and figures
 # Stacks started from another folder (another compose project, e.g. the old
@@ -392,6 +392,13 @@ campaign() {
   finish
 }
 
+# one experiment or deploy at a time: two at once share the UE, its CPU and the servers
+case "${1:-}" in
+  deploy|up|campaign|run|offload|offload-smoke|upf-restore|upf-dump|checks)
+    exec 9>"$LOGS/.testbed-ctl.lock"
+    flock -n 9 || { say "another testbed-ctl.sh is running an experiment or a deploy ($(cat "$LOGS/.testbed-ctl.cmd" 2>/dev/null)): wait for it to end"; exit 1; }
+    echo "$* (pid $$, $(date '+%H:%M'))" > "$LOGS/.testbed-ctl.cmd" ;;
+esac
 case "${1:-}" in
   deploy|up) shift; deploy "$@" ;;
   down) down ;;

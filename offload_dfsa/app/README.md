@@ -58,9 +58,12 @@ The two differ in one way: a quota makes the task run in bursts within each 100 
 ```bash
 bash testbed.sh --detach offload                  # preset oat: 29 configurations x 3 repetitions, 50 tasks each (~1 h)
 bash testbed.sh offload --preset quick --reps 1   # 6 configurations, 10 tasks each: a check of the whole chain (~5 min)
+bash testbed.sh --detach offload --only co        # only the centraloffice configurations (to complete a study)
 ```
 
-The driver is `study-a.sh`, sourced by `testbed-ctl.sh offload`. Options: `--n` tasks per run, `--reps`, `--seed`. Results go to `../results/data/offload_studyA_<date>/`.
+The driver is `study-a.sh`, sourced by `testbed-ctl.sh offload`. Options: `--n` tasks per run, `--reps`, `--seed`, `--only co,edge,ue`. Results go to `../results/data/offload_studyA_<date>/`. To analyse several study folders together: `python3 ../results/offload_results.py STUDY1 STUDY2 --out DIR`.
+
+Only one experiment or deploy runs at a time: `testbed-ctl.sh` takes a lock (`logs/.testbed-ctl.lock`), and a second `offload`, `campaign`, `run` or `up` started meanwhile stops at once and says what is running.
 
 **Configurations (preset `oat`).** One factor at a time around the default: sha, 24 MiB (~100 ms on a full core), 100 kB payload, UE quota 0.63, 5 ms distance.
 - **work** 2.4 / 24 / 240 MiB and **payload** 1 kB / 100 kB / 1 MB, on every placement;
@@ -69,7 +72,7 @@ The driver is `study-a.sh`, sourced by `testbed-ctl.sh offload`. Options: `--n` 
 - **YOLOX** nano / tiny / s on a 640x480 frame, on every placement.
 
 **Per run.**
-- **The UE's CU-UP matches the placement:** `cuup_co` for co, `cuup_e` for edge. Relocations wait for a DU KPM report, so runs are grouped by placement, in random order, with the configurations shuffled within each group.
+- **The UE's CU-UP matches the placement:** `cuup_co` for co, `cuup_e` for edge. The relocation is first the CU-CP's telnet command `rrc cuup_reloc <ue> <cuup_id>` (to `192.168.71.140:9090` from the core; the same CU-CP function the trigger xApp's RC CONTROL calls, without the RIC). If the UE has not moved within 30 s, reloc-ctl's trigger xApp tries, which waits for a DU KPM report. If the KPM path is stuck, the rest of that placement's block is skipped, and the next block tries again. Runs are grouped by placement, in random order, with the configurations shuffled within each group.
 - **Settings:** the netem distance on both hosts, and the UE quota (`docker update --cpus`).
 - **Measured:** `measure.sh` records, on the centraloffice and the edge, RAPL and host CPU at 10 Hz, perf cycles per container, and the cgroup `cpu.stat` of `ue_app` and the server. Before each batch there are 3 s of idle baseline.
 - **The batch:** 3 warm-up tasks, then N tasks.

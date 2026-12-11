@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """offload_results.py - analysis of offload_dfsa Study A (static placement).
 
-    python3 offload_results.py results/data/offload_studyA_<date> [--out DIR] [--no-plots]
+    python3 offload_results.py results/data/offload_studyA_<date> [more study folders] [--out DIR] [--no-plots]
 
 Reads every run folder (NNN_<placement>_<kind>[_model]/) written by app/study-a.sh:
     meta.env       configuration, serving CU-UP, netem, clock offsets, batch start/end
     tasks.csv      one line per task (offload_bench.py): t_total, t_net, t_compute, t_queue...
     co/, edge/     measure.sh: sampler.csv (RAPL, host CPU), perf.txt (cycles per container
                    cgroup), cpustat_<container>_{before,after}.txt
-and writes to OUT (default <study>/plots):
+Several study folders are pooled (e.g. a study and a later --only run that completes it).
+Writes to OUT (default <first study>/plots):
     runs.csv       one line per run: task-time statistics, CPU time and cycles per task
                    (UE app and the serving app, from cgroup cpu.stat and perf), UE quota
                    throttling, extra host energy per task above the idle baseline
@@ -379,21 +380,28 @@ def figures(cfgs, out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("study")
+    ap.add_argument("study", nargs="+")
     ap.add_argument("--out", default="")
     ap.add_argument("--no-plots", action="store_true")
     a = ap.parse_args()
-    study = Path(a.study)
-    out = Path(a.out) if a.out else study / "plots"
+    studies = [Path(p) for p in a.study]
+    out = Path(a.out) if a.out else studies[0] / "plots"
     out.mkdir(parents=True, exist_ok=True)
-    runs = [r for r in (analyse_run(d) for d in sorted(study.iterdir()) if d.is_dir() and d.name[:3].isdigit()) if r]
+    runs = []
+    for study in studies:
+        for d in sorted(study.iterdir()):
+            if d.is_dir() and d.name[:3].isdigit():
+                r = analyse_run(d)
+                if r:
+                    r["run"] = "%s/%s" % (study.name, d.name) if len(studies) > 1 else d.name
+                    runs.append(r)
     if not runs:
-        print("no finished runs in %s" % study)
+        print("no finished runs in %s" % ", ".join(map(str, studies)))
         return 1
     cfgs = aggregate(runs)
     write_csv(out / "runs.csv", runs, RUN_COLS)
     write_csv(out / "configs.csv", cfgs, list(cfgs[0].keys()))
-    write_md(out / "summary.md", study.name, cfgs)
+    write_md(out / "summary.md", " + ".join(p.name for p in studies), cfgs)
     figs = [] if a.no_plots else figures(cfgs, out)
     print((out / "summary.md").read_text())
     print("%d runs, %d configurations, %d figures, in %s" % (len(runs), len(cfgs), len(figs), out))

@@ -1,5 +1,5 @@
 # study-a.sh - offload_dfsa Study A driver (static placement), sourced by testbed-ctl.sh:
-#   ./testbed-ctl.sh offload [--preset oat|quick] [--n N] [--reps R] [--seed S]
+#   ./testbed-ctl.sh offload [--preset oat|quick] [--n N] [--reps R] [--seed S] [--only co,edge,ue]
 #   bash testbed.sh --detach offload ...   (from the PC: keeps running if the PC's ssh drops;
 #                                           the results are copied back when it ends)
 # The centraloffice and the edge must have this version: ./testbed-ctl.sh pull.
@@ -17,9 +17,11 @@
 #     YOLOX nano / tiny / s on a 640x480 frame: every placement
 #   preset quick: default sha and YOLOX-tiny, every placement (a check of the chain)
 # Before each run the UE is put on the CU-UP of its placement (co: cuup_co 3585, edge:
-# cuup_e 3586) with reloc-ctl, so the edge placement is really near. A relocation waits for
-# a DU KPM report (~10-60 s), so runs are grouped by CU-UP: per repetition the three
-# placements come in random order, the configurations within each in random order.
+# cuup_e 3586), so the edge placement is really near: with the CU-CP's telnet command
+# "rrc cuup_reloc", or reloc-ctl if that fails. Runs are grouped by CU-UP: per repetition
+# the placements come in random order, the configurations within each in random order.
+# --only keeps the configurations of some placements (to complete a study; the analysis
+# takes several study folders together).
 # Per run (results/data/offload_studyA_<date>/NNN_<placement>_<kind>/):
 #   tasks.csv (one line per task, from offload_bench.py), meta.env (configuration, serving
 #   CU-UP, netem, clock offsets, batch start/end), co/ and edge/ (measure.sh: RAPL and CPU
@@ -47,12 +49,28 @@ sa_plan() {       # one configuration per line: placement kind work payload mode
   esac
 }
 
+SA_CUCP=${SA_CUCP:-192.168.71.140}     # the CU-CP's telnet server (core_net), port 9090
+sa_telnet_reloc() {   # the CU-CP's own command: rrc cuup_reloc <rrc_ue_id> <gNB-CU-UP ID>
+  timeout 5 bash -c "exec 3<>/dev/tcp/$SA_CUCP/9090 || exit 1; printf 'rrc cuup_reloc %s %s\nexit\n' $1 $2 >&3; cat <&3" 2>&1 \
+    | tr -d '\r' | sed -E 's/^softmodem[^>]*> ?//' | grep -vE '^\s*$|^bye' | tail -2 | tr '\n' ' '
+}
+
 sa_relocate() {   # put the UE on CU-UP $1 (3585 cuup_co, 3586 cuup_e); 0 = it is there
-  # The trigger xApp fires on the DU's KPM report for the UE, and an idle UE is not in the
-  # reports: keep a light ping (20/s) on eMBB and URLLC while waiting, as cr-test.sh does.
-  local want=$1 sv ue cur i try rc=1
+  # 1. the CU-CP's telnet command (the same nr_rrc_trigger_cuup_reloc() the RC CONTROL of
+  #    the trigger xApp calls), with no dependence on KPM reports reaching the RIC;
+  # 2. if that does not move it within 30 s: reloc-ctl /now (the trigger xApp), which fires
+  #    on the DU's KPM report for the UE. An idle UE is not in the reports, so a light ping
+  #    (20/s) on eMBB and URLLC runs while waiting, as in cr-test.sh.
+  local want=$1 sv ue cur i try rc=1 out
   sv=$(cucp_serving); read -r ue cur <<< "$sv"
   [ "$cur" = "$want" ] && return 0
+  out=$(sa_telnet_reloc "${ue:-1}" "$want")
+  say "relocating UE ${ue:-1}: CU-UP ${cur:-unknown} -> $want (CU-CP telnet: ${out:-no answer})"
+  for i in $(seq 1 15); do
+    sleep 2; sv=$(cucp_serving)
+    [ "${sv#* }" = "$want" ] && { say "UE on CU-UP $want after $((i * 2)) s"; sleep 3; return 0; }
+  done
+  say "not moved by the telnet command within 30 s: trying reloc-ctl"
   [ "${SA_NOKPM:-0}" = 1 ] && { say "no relocation to $want: the E2/KPM path is stuck (see above)"; return 1; }
   R "$CO" "docker exec -d ue_0 ping -i 0.05 -I oaitun_ue1 192.168.72.135; docker exec -d ue_0 ping -i 0.05 -I oaitun_ue1p2 192.168.82.135" >/dev/null 2>&1
   for try in 1 2; do
@@ -157,10 +175,11 @@ sa_cleanup() {
 sa_interrupted() { say "interrupted"; sa_cleanup; exit 130; }
 
 offload_study() {
-  local preset=oat reps=3 seed="" plan blocks b line rep n
+  local preset=oat reps=3 seed="" plan blocks b line rep n only=""
   SA_N=50; SA_IDX=0
   while [ $# -gt 0 ]; do case $1 in
     --preset) preset=$2; shift ;; --n) SA_N=$2; shift ;; --reps) reps=$2; shift ;; --seed) seed=$2; shift ;;
+    --only) only=$2; shift ;;
     *) say "unknown option $1"; return 1 ;; esac; shift; done
   [ "$preset" = quick ] && [ "$SA_N" = 50 ] && SA_N=10
   need_access
@@ -172,17 +191,20 @@ offload_study() {
   R "$CO" "test -f ../results/offload_results.py" || { say "the centraloffice has no results/offload_results.py: ./testbed-ctl.sh pull"; miss=1; }
   [ $miss = 0 ] || return 1
   plan=$(sa_plan "$preset") || return 1
+  [ -n "$only" ] && plan=$(echo "$plan" | awk -v o=",$only," 'index(o, "," $1 ",")')
+  [ -n "$plan" ] || { say "no configuration left (--only $only: ue, co, edge, comma-separated)"; return 1; }
   seed=${seed:-$(date +%s)}
   SA_STUDY=offload_studyA_$(date +%Y%m%d_%H%M%S); R "$CO" "mkdir -p $RES/$SA_STUDY"
   echo "$plan" | R "$CO" "cat > $RES/$SA_STUDY/plan.txt"
-  printf '{"preset":"%s","n":%s,"reps":%s,"seed":%s,"configs":%s,"started":"%s","git":"%s"}\n' "$preset" "$SA_N" "$reps" "$seed" \
+  printf '{"preset":"%s","only":"%s","n":%s,"reps":%s,"seed":%s,"configs":%s,"started":"%s","git":"%s"}\n' "$preset" "$only" "$SA_N" "$reps" "$seed" \
     "$(echo "$plan" | grep -c .)" "$(date -Is)" "$(git rev-parse --short HEAD 2>/dev/null)" | R "$CO" "cat > $RES/$SA_STUDY/study.json"
   say "Study A $SA_STUDY: preset $preset, $(echo "$plan" | grep -c .) configurations x $reps, $SA_N tasks each (seed $seed)"
   trap sa_interrupted INT TERM HUP
   RANDOM=$seed
   for rep in $(seq 1 "$reps"); do
-    blocks=$(printf '%s\n' co edge ue | shuf --random-source=<(yes "$seed$rep"))
+    blocks=$(echo "$plan" | awk '{print $1}' | sort -u | shuf --random-source=<(yes "$seed$rep"))
     for b in $blocks; do
+      SA_NOKPM=0
       # fd 3: the ssh calls inside sa_run must not read the list
       while read -r line <&3; do
         # shellcheck disable=SC2086
