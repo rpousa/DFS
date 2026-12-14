@@ -82,4 +82,13 @@ Only one experiment or deploy runs at a time: `testbed-ctl.sh` takes a lock (`lo
 - `summary.md`;
 - figures: time against work, payload, UE quota and distance; YOLOX per model; and where the time goes at the default.
 
+**Runs left out of the table and figures** (`runs.csv` keeps them with `valid=0` and the reason; `summary.md` lists them):
+- **failed / retried:** more than 10% of the tasks failed or needed a reconnection;
+- **cu-up:** co or edge served by the other placement's CU-UP;
+- **concurrent:** the batch overlaps a batch of another study; all `offload_studyA_*` folders alongside are checked;
+- **queue:** median server queue above 5 ms, meaning another client was using the server;
+- **outlier:** median more than x1.5 off the other repetitions (with 3 or more runs).
+
+Retried tasks are left out of the task times. Energy per task stays empty for batches shorter than 2 s. Options: `--exclude '<study>/<run glob>'` to drop runs by hand, `--keep-all` to turn the checks off.
+
 After that comes `DONE`, and `testbed.sh` copies the folder to the PC. A Ctrl-C cleans up: netem off, quota back, samplers stopped. With `--detach`, closing the terminal does not stop the study.

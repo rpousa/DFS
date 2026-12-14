@@ -20,7 +20,27 @@ Writes to OUT (default <first study>/plots):
                    model; where the time goes (network, queue, compute) at the default
 Task-time statistics leave out the warm-up tasks; per-task CPU, cycles and energy divide the
 whole batch (warm-up included) by its number of tasks, since the counters cover the batch.
+
+Runs whose numbers would not mean what the table says are left out of configs.csv, the
+summary and the figures (runs.csv keeps them, with valid=0 and the reason; summary.md lists
+them). A run is left out when:
+    failed       more than 10% of its tasks failed, or none succeeded
+    retried      more than 10% of its tasks needed a reconnection (their time includes it)
+    cu-up        co or edge served by the other placement's CU-UP (3585 co, 3586 edge),
+                 so the path is not the one the placement stands for
+    concurrent   its batch overlaps a batch of another study (two studies on the testbed at
+                 once share the UE, its CPU and the servers); every offload_studyA_* folder
+                 next to the given ones is checked, not only those given
+    queue        tasks waited at the server (median queue > 5 ms): another client used it
+    outlier      its median task time is off by more than x1.5 from the median of the other
+                 repetitions of its configuration (needs 3 or more runs)
+Within a valid run, tasks that needed a retry are left out of the task-time statistics.
+Energy per task is left empty when the batch is shorter than 2 s (10 Hz RAPL samples over a
+shorter batch are mostly noise) or the 3 s baseline is missing.
+--keep-all turns all of this off; --exclude PATTERN leaves out runs by name (glob on
+<study>/<run>, repeatable), e.g. --exclude '*_165856/020_*'.
 """
+import fnmatch
 import argparse
 import csv
 import math
@@ -168,7 +188,8 @@ def analyse_run(d):
     rows = list(csv.DictReader(tasks_path.open()))
     meas = [r for r in rows if r.get("warmup") == "0"]
     ok = [r for r in meas if r.get("ok") == "1"]
-    col = lambda k: [fnum(r.get(k)) for r in ok]
+    clean = [r for r in ok if fnum(r.get("retries"), 0) == 0]        # a retry's time includes the reconnection
+    col = lambda k: [fnum(r.get(k)) for r in clean]
     tot, net, comp, que = col("t_total"), col("t_net"), col("t_compute"), col("t_queue")
     n_all = max(len(rows), 1)
     pl = meta.get("placement", "")
@@ -183,12 +204,16 @@ def analyse_run(d):
     pb_co, pw_co, ex_co = extra_energy(d / "co", t0, t1)
     te0, te1 = t0 - off_co + off_edge, t1 - off_co + off_edge        # the edge's clock
     pb_e, pw_e, ex_e = extra_energy(d / "edge", te0, te1)
+    if not (t1 - t0 >= MIN_BATCH_S):                                    # too short for 10 Hz RAPL
+        ex_co = ex_e = math.nan
     r = {
         "run": d.name, "rep": meta.get("rep"), "placement": pl, "kind": meta.get("kind"),
         "work": fnum(meta.get("work")), "payload": fnum(meta.get("payload")), "model": meta.get("model"),
         "ue_cpus": fnum(meta.get("ue_cpus")), "netem_ms": fnum(meta.get("netem_ms")),
         "serving_cuup": meta.get("serving_cuup"), "payload_b": fnum(ok[0]["payload_b"]) if ok else math.nan,
         "n": len(meas), "ok": len(ok), "retries": sum(int(fnum(r.get("retries"), 0)) for r in meas),
+        "retried_tasks": sum(1 for r in meas if fnum(r.get("retries"), 0) > 0), "t0": t0, "t1": t1,
+        "batch_s": t1 - t0, "valid": 1, "excluded_because": "",
         "t_total_med_ms": 1e3 * q(tot, .5), "t_total_p95_ms": 1e3 * q(tot, .95),
         "t_total_mean_ms": 1e3 * (st.mean(tot) if tot else math.nan),
         "t_net_med_ms": 1e3 * q(net, .5), "t_compute_med_ms": 1e3 * q(comp, .5), "t_queue_med_ms": 1e3 * q(que, .5),
@@ -206,11 +231,70 @@ def analyse_run(d):
 
 
 CFG_KEYS = ("placement", "kind", "work", "payload", "model", "ue_cpus", "netem_ms")
-RUN_COLS = ["run", "rep", "placement", "kind", "work", "payload", "model", "ue_cpus", "netem_ms", "serving_cuup",
+RUN_COLS = ["run", "valid", "excluded_because", "rep", "placement", "kind", "work", "payload", "model", "ue_cpus", "netem_ms", "serving_cuup",
             "payload_b", "n", "ok", "retries", "t_total_med_ms", "t_total_p95_ms", "t_total_mean_ms", "t_net_med_ms",
             "t_compute_med_ms", "t_queue_med_ms", "ue_cpu_ms_per_task", "ue_throttled_periods", "ue_throttled_ms",
             "srv_cpu_ms_per_task", "ue_mcycles_per_task", "srv_mcycles_per_task", "co_base_w", "co_batch_w",
-            "co_extra_j_per_task", "edge_base_w", "edge_batch_w", "edge_extra_j_per_task"]
+            "co_extra_j_per_task", "edge_base_w", "edge_batch_w", "edge_extra_j_per_task", "retried_tasks", "batch_s"]
+
+MIN_BATCH_S = 2.0
+SERVING = {"co": "3585", "edge": "3586"}
+
+
+def batch_windows(study):
+    """[(t0, t1, run)] of every run of a study folder, from meta.env only"""
+    out = []
+    for d in sorted(study.iterdir()) if study.is_dir() else ():
+        if d.is_dir() and d.name[:3].isdigit():
+            m = read_env(d / "meta.env")
+            t0, t1 = fnum(m.get("t0")), fnum(m.get("t1"))
+            if not (math.isnan(t0) or math.isnan(t1)):
+                out.append((t0, t1, "%s/%s" % (study.name, d.name)))
+    return out
+
+
+def validate(runs, studies, excludes=()):
+    """mark the runs whose numbers would not mean what the table says (see the docstring)"""
+    def bad(r, why):
+        r["valid"] = 0
+        r["excluded_because"] = (r["excluded_because"] + "; " if r["excluded_because"] else "") + why
+
+    others = {}
+    for st_ in studies:                      # every study folder next to the given ones
+        for sib in sorted(st_.parent.glob("offload_studyA_*")):
+            if sib.resolve() != st_.resolve():
+                others.setdefault(sib.name, batch_windows(sib))
+    for r in runs:
+        name = r["_id"]
+        if any(fnmatch.fnmatch(name, pat) for pat in excludes):
+            bad(r, "excluded by --exclude")
+        if r["ok"] == 0 or r["ok"] < 0.9 * r["n"]:
+            bad(r, "failed: %d of %d tasks" % (r["n"] - r["ok"], r["n"]))
+        if r["retried_tasks"] > 0.1 * max(r["n"], 1):
+            bad(r, "retried: %d of %d tasks reconnected" % (r["retried_tasks"], r["n"]))
+        want = SERVING.get(r["placement"])
+        if want and str(r["serving_cuup"]) not in (want, "", "None"):
+            bad(r, "cu-up: served by %s, placement needs %s" % (r["serving_cuup"], want))
+        if r["t_queue_med_ms"] > 5:
+            bad(r, "queue: median %.0f ms at the server (another client)" % r["t_queue_med_ms"])
+        if not (math.isnan(r["t0"]) or math.isnan(r["t1"])):
+            hits = [w[2] for sname, ws in others.items() if not name.startswith(sname + "/")
+                    for w in ws if w[0] < r["t1"] and r["t0"] < w[1]]
+            if hits:
+                bad(r, "concurrent: overlaps %s" % ", ".join(hits[:2]))
+    groups = defaultdict(list)
+    for r in runs:
+        if r["valid"]:
+            groups[tuple(r[k] for k in CFG_KEYS)].append(r)
+    for rs in groups.values():
+        if len(rs) < 3:
+            continue
+        for r in rs:
+            ref = q([o["t_total_med_ms"] for o in rs if o is not r], .5)
+            v = r["t_total_med_ms"]
+            if ref > 0 and v > 0 and max(v / ref, ref / v) > 1.5:
+                bad(r, "outlier: median %.0f ms vs %.0f ms in the other repetitions" % (v, ref))
+    return runs
 
 
 def aggregate(runs):
@@ -224,7 +308,7 @@ def aggregate(runs):
         tot, net, comp, que = pool("_tot"), pool("_net"), pool("_comp"), pool("_que")
         med = lambda k: q([r[k] for r in rs], .5)
         c.update({
-            "runs": len(rs), "tasks": len(tot), "failed": sum(r["n"] - r["ok"] for r in rs),
+            "runs": len(rs), "reps": ",".join(sorted({str(r["rep"]) for r in rs})), "tasks": len(tot), "failed": sum(r["n"] - r["ok"] for r in rs),
             "retries": sum(r["retries"] for r in rs), "payload_b": med("payload_b"),
             "t_total_med_ms": 1e3 * q(tot, .5), "t_total_p25_ms": 1e3 * q(tot, .25), "t_total_p75_ms": 1e3 * q(tot, .75),
             "t_total_p95_ms": 1e3 * q(tot, .95), "t_net_med_ms": 1e3 * q(net, .5),
@@ -255,7 +339,7 @@ def write_csv(path, rows, cols):
             w.writerow([fmt(r.get(c), 4) if isinstance(r.get(c), float) else r.get(c, "") for c in cols])
 
 
-def write_md(path, study, cfgs):
+def write_md(path, study, cfgs, dropped=()):
     head = ["placement", "kind", "work MiB", "payload B", "model", "UE cpus", "netem ms", "tasks", "fail",
             "total ms (median)", "p95", "net", "compute", "queue", "UE CPU ms/task", "server CPU ms/task",
             "centraloffice extra J/task", "edge extra J/task", "CU-UP"]
@@ -272,7 +356,20 @@ def write_md(path, study, cfgs):
             fmt(c["t_compute_med_ms"]), fmt(c["t_queue_med_ms"]), fmt(c["ue_cpu_ms_per_task"]),
             fmt(c["srv_cpu_ms_per_task"]), fmt(c["co_extra_j_per_task"], 2), fmt(c["edge_extra_j_per_task"], 2),
             c["serving_cuup"]]) + " |")
+    few = [cfg_name(c) + " (%d)" % c["runs"] for c in cfgs if c["runs"] < 3]
+    lines += ["", "Valid runs per configuration: %d to %d. Fewer than 3: %s." % (
+        min(c["runs"] for c in cfgs), max(c["runs"] for c in cfgs),
+        "none" if not few else ", ".join(few) if len(few) <= 10 else "%d of %d configurations" % (len(few), len(cfgs)))]
+    if dropped:
+        lines += ["", "## Runs left out (%d)" % len(dropped), "", "| run | reason |", "|---|---|"]
+        lines += ["| %s | %s |" % (r["_id"], r["excluded_because"]) for r in dropped]
     path.write_text("\n".join(lines) + "\n")
+
+
+def cfg_name(c):
+    if c["kind"] == "yolo":
+        return "%s %s" % (c["placement"], c["model"])
+    return "%s sha %g MiB %d B UE %.2f %g ms" % (c["placement"], c["work"], c["payload"], c["ue_cpus"], c["netem_ms"])
 
 
 # ----------------------------------------------------------------------------- figures
@@ -345,7 +442,7 @@ def figures(cfgs, out):
             ys = []
             for m in models:
                 c = next((c for c in ycfg if c["placement"] == p and c["model"] == m), None)
-                ys.append(c["t_total_med_ms"] if c else 0)
+                ys.append(c["t_total_med_ms"] if c else math.nan)   # missing: no bar, not a zero
             ax.bar([j + (i - 1) * w for j in range(len(models))], ys, w, color=COLOR[p], label=LABEL[p])
         ax.set_xticks(range(len(models)), [m.replace("yolox_", "YOLOX-") for m in models])
         ax.set_ylabel("frame time, median (ms)")
@@ -383,6 +480,9 @@ def main():
     ap.add_argument("study", nargs="+")
     ap.add_argument("--out", default="")
     ap.add_argument("--no-plots", action="store_true")
+    ap.add_argument("--keep-all", action="store_true", help="no validity checks: every run counts")
+    ap.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
+                    help="leave out runs whose <study>/<run> matches this glob (repeatable)")
     a = ap.parse_args()
     studies = [Path(p) for p in a.study]
     out = Path(a.out) if a.out else studies[0] / "plots"
@@ -393,18 +493,27 @@ def main():
             if d.is_dir() and d.name[:3].isdigit():
                 r = analyse_run(d)
                 if r:
-                    r["run"] = "%s/%s" % (study.name, d.name) if len(studies) > 1 else d.name
+                    r["_id"] = "%s/%s" % (study.name, d.name)
+                    r["run"] = r["_id"] if len(studies) > 1 else d.name
                     runs.append(r)
     if not runs:
         print("no finished runs in %s" % ", ".join(map(str, studies)))
         return 1
-    cfgs = aggregate(runs)
+    if not a.keep_all:
+        validate(runs, studies, a.exclude)
+    good = [r for r in runs if r["valid"]]
+    if not good:
+        print("no valid runs (see %s)" % (out / "runs.csv"))
+        write_csv(out / "runs.csv", runs, RUN_COLS)
+        return 1
+    cfgs = aggregate(good)
     write_csv(out / "runs.csv", runs, RUN_COLS)
     write_csv(out / "configs.csv", cfgs, list(cfgs[0].keys()))
-    write_md(out / "summary.md", " + ".join(p.name for p in studies), cfgs)
+    write_md(out / "summary.md", " + ".join(p.name for p in studies), cfgs, [r for r in runs if not r["valid"]])
     figs = [] if a.no_plots else figures(cfgs, out)
     print((out / "summary.md").read_text())
-    print("%d runs, %d configurations, %d figures, in %s" % (len(runs), len(cfgs), len(figs), out))
+    print("%d runs (%d left out), %d configurations, %d figures, in %s"
+          % (len(runs), len(runs) - len(good), len(cfgs), len(figs), out))
     return 0
 
 
