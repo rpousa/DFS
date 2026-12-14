@@ -403,7 +403,7 @@ def figures(cfgs, out):
         plt.close(fig)
         files.append(name)
 
-    def sweep(var, xlabel, name, logx=False, only=None, flat=()):
+    def sweep(var, xlabel, name, logx=False, only=None, flat=(), logy=False):
         fig, ax = plt.subplots(figsize=(5.2, 3.4))
         drawn = False
         for p in PLACEMENTS:
@@ -421,20 +421,25 @@ def figures(cfgs, out):
         for p in flat:                              # placements that do not depend on var
             ref = [c for c in cfgs if c["placement"] == p and c["kind"] == "sha" and is_default(c)]
             if ref:
-                ax.axhline(ref[0]["t_total_med_ms"], ls="--", lw=1, color=COLOR[p], label=LABEL[p] + " (default)")
+                v = ref[0]["t_total_med_ms"]
+                ax.axhline(v, ls="--", lw=1, color=COLOR[p], label=LABEL[p] + " (default)")
+                lo_, hi_ = ax.get_ylim()                 # axhline does not autoscale: keep it in view
+                ax.set_ylim(min(lo_, v * 0.97), max(hi_, v * 1.03))
                 drawn = True
         if not drawn:
             plt.close(fig)
             return
         if logx:
             ax.set_xscale("log")
+        if logy:
+            ax.set_yscale("log")
         ax.set_xlabel(xlabel)
         ax.set_ylabel("task time, median (ms)")
         ax.legend(fontsize=8)
         save(fig, name)
 
-    sweep("work", "work per task (MiB hashed; 4 ms/MiB on a full core)", "01_time_vs_work", logx=True)
-    sweep("payload", "payload per task (bytes)", "02_time_vs_payload", logx=True)
+    sweep("work", "work per task (MiB hashed; 4 ms/MiB on a full core)", "01_time_vs_work", logx=True, logy=True)
+    sweep("payload", "payload per task (bytes)", "02_time_vs_payload", logx=True, logy=True)
     sweep("ue_cpus", "UE CPU quota (cores; 0.63 = 1.2 of 1.9 GHz)", "03_time_vs_ue_cpu", only=("ue",), flat=("edge", "co"))
     sweep("netem_ms", "centraloffice distance (ms one way)", "04_time_vs_distance", only=("co",), flat=("edge", "ue"))
 

@@ -13,7 +13,7 @@ Every step runs from the core (`./testbed-ctl.sh <command>`) or from your PC (`b
 | D | this folder | deployment copy with the CPU sets; switch the testbed over to it ([below](#switching-the-testbed-to-this-folder)) | **done** 10 Dec: CPU map as planned (14, 15, 16 free); relocation in both directions 16.5 / 21.2 ms, 1 ping lost |
 | 0 | `step0_checks/` | what the hosts offer: CPU map and free cores, frequency control, RAPL, perf per container, netem, CRIU, uplink per slice | **done** 10 Dec (results below) |
 | 0b | `step0b_upf_criu/` | CRIU of `upf_co`: (1) dump while it keeps running; (2) dump + restore in a holder layout, PFCP still up, traffic still forwarded | (1) **done** 10 Dec: dump OK with `file-locks` (0.44 s, 4 MB, UPF unharmed). (2) **done** 10 Dec with the CRIU fix in `criu_tun/`: frozen 1.25 s, eMBB gap 1.20 s, PFCP association kept |
-| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | **started** 10 Dec: app, placements, netem; smoke test **done** 11 Dec; Study A driver **done** 11 Dec; Study A runs: all 29 configurations measured, centraloffice 1–2 of 3 repetitions (testbed down since 11 Dec ~17:30) |
+| 1 | `app/` | `offload-bench` server and client, three placements (UE, edge, centraloffice), Study A | **started** 10 Dec: app, placements, netem; smoke test **done** 11 Dec; Study A driver **done** 11 Dec; Study A one-factor sweeps **done** 14 Dec (29 configurations, 3–4 valid runs each); to do: contention, grid, crossover, UE energy |
 | 2 | `stack/` | stack network; handover (idle instances) vs migration (CRIU of CU-UP + UPF + app), Study B | |
 | 3 | `xapp/` | DFSA xApp: shadow mode, replay, closed loop; Study C | |
 
@@ -195,26 +195,26 @@ Tested in the workspace on containers in the same layout (shared namespaces, int
 
 Tested in the simulation harness end to end (relocation per block, netem, quota, measurements, analysis, fetch to the PC). The analysis was also tested on a synthetic 58-run study with RAPL wrap-around. Run `--preset quick --reps 1` first on the testbed (~5 min).
 
-**Study A runs (11 Dec).** `offload_studyA_20261211_160753` has the UE and edge placements (3 repetitions). Its centraloffice runs were skipped: the relocation through reloc-ctl's trigger xApp stalled after the first move, with no KPM report from the DU. The driver now moves the UE with the CU-CP's telnet command `rrc cuup_reloc`, with reloc-ctl only as fallback, and `--only` runs one placement. `offload_studyA_20261211_165856` (`--only co`) has repetition 1 and 9 of 11 runs of repetition 2. Then, during run 020, the UE's tunnel vanished, and since then no PDU session comes up. Pooled: `results/data/studyA_combined`.
+**Study A runs (11 Dec).** `offload_studyA_20261211_160753` has the UE and edge placements (3 repetitions). Its centraloffice runs were skipped: the relocation through reloc-ctl's trigger xApp stalled after the first move, with no KPM report from the DU. The driver now moves the UE with the CU-CP's telnet command `rrc cuup_reloc`, with reloc-ctl only as fallback, and `--only` runs one placement. `offload_studyA_20261211_165856` (`--only co`) has repetition 1 and 9 of 11 runs of repetition 2. During run 020 the UE's tunnel vanished, which left the testbed down until 14 Dec. `offload_studyA_20261214_153744` (`--only co --reps 2`) added 22 clean runs. Pooled with `python3 ../results/offload_results.py` into `results/data/studyA_combined`: 96 runs, 1 left out (020), 3–4 valid runs per configuration.
 
 Medians in ms (UE quota 0.63, 5 ms one way):
 
 | task | UE | edge | centraloffice |
 |---|---|---|---|
-| sha 2.4 MiB, 100 kB | 10 | 89 | 98 |
-| sha 24 MiB, 1 kB | 167 | 120 | 126 |
-| sha 24 MiB, 100 kB | 167 | 179 | 180 |
-| sha 24 MiB, 1 MB | 170 | 597 | 616 |
-| sha 240 MiB, 100 kB | 1507 | 1071 | 1100 |
-| YOLOX nano / tiny / s | 85 / 221 / 824 | 100 / 199 / 590 | 115 / 218 / 621 |
+| sha 2.4 MiB, 100 kB | 10 | 89 | 96 |
+| sha 24 MiB, 1 kB | 167 | 120 | 127 |
+| sha 24 MiB, 100 kB | 167 | 179 | 183 |
+| sha 24 MiB, 1 MB | 170 | 597 | 594 |
+| sha 240 MiB, 100 kB | 1507 | 1071 | 1105 |
+| YOLOX nano / tiny / s | 85 / 221 / 824 | 100 / 199 / 590 | 117 / 217 / 627 |
 
 - **Offloading wins for heavy tasks with small payloads.** The uplink (~18 Mbit/s) costs ~490 ms per MB.
 - **UE quota 0.32 / 0.63 / 1.0:** 297 / 167 / 93 ms (sha 24 MiB).
-- **Centraloffice at 0 / 2 / 5 / 10 ms one way:** 175 / 180 / 180 / 195 ms. The edge saves one centraloffice↔edge crossing.
+- **Centraloffice at 0 / 2 / 5 / 10 ms one way:** 175 / 180 / 183 / 196 ms. Above 2 ms, each ms one way adds about 2 ms (one round trip). The 0 ms runs had netem off, and the qdisc itself adds 4–5 ms, so `study-a.sh` now runs 0 ms as netem with no delay.
 - **UE CPU:** offloaded, the UE spends 8–12 Mcycles per task, against 225 for sha 24 MiB locally.
 - **Server extra energy:** 0.1–0.2 J per sha 24 MiB task, 1.3–1.5 J per 240 MiB, 1.7 J per YOLOX-s.
 
-To do: 2 more centraloffice repetitions after the redeploy, and the UE energy model (TR 38.840).
+To do: server contention, the placement × work × distance grid, crossover points, and the UE energy model (TR 38.840).
 
 ## Switching the testbed to this folder
 

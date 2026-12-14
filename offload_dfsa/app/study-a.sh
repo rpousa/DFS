@@ -109,11 +109,14 @@ print("id %s state %s fired %s acked %s complete %s" % (r.get("id"), r.get("stat
 }
 
 SA_NETEM=""
-sa_netem() {      # distance $1 ms one way on both hosts (0 = off), only when it changes
+sa_netem() {      # distance $1 ms one way on both hosts, only when it changes
+  # 0 ms is netem with no delay, not "off": the same qdiscs as the other distances (removing
+  # them took ~4-5 ms off the eMBB task time on 14 Dec, besides the delay itself).
+  # The cleanup at the end turns netem off.
   [ "$1" = "$SA_NETEM" ] && return 0
   local h
   for h in "$CO" "$EDGE"; do
-    if [ "$1" = 0 ]; then R "$h" "bash ./netem.sh off" >/dev/null; else R "$h" "bash ./netem.sh on $1" >/dev/null; fi || { say "netem $1 failed"; return 1; }
+    R "$h" "bash ./netem.sh on $1" >/dev/null || { say "netem $1 failed"; return 1; }
   done
   SA_NETEM=$1
 }
