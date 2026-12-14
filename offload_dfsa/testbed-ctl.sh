@@ -395,9 +395,17 @@ campaign() {
 # one experiment or deploy at a time: two at once share the UE, its CPU and the servers
 case "${1:-}" in
   deploy|up|campaign|run|offload|offload-smoke|upf-restore|upf-dump|checks)
-    exec 9>"$LOGS/.testbed-ctl.lock"
-    flock -n 9 || { say "another testbed-ctl.sh is running an experiment or a deploy ($(cat "$LOGS/.testbed-ctl.cmd" 2>/dev/null)): wait for it to end"; exit 1; }
-    echo "$* (pid $$, $(date '+%H:%M'))" > "$LOGS/.testbed-ctl.cmd" ;;
+    # A pid file, not flock on an fd: background processes started meanwhile would inherit
+    # the fd and keep the lock after this script ended. The lock holds while that pid is
+    # alive and is still a testbed-ctl.sh; TESTBED_FORCE=1 ignores it.
+    LOCK=$LOGS/.testbed-ctl.lock.pid
+    if [ "${TESTBED_FORCE:-0}" != 1 ] && read -r lpid lrest < "$LOCK" 2>/dev/null && [ "$lpid" != $$ ] \
+       && kill -0 "$lpid" 2>/dev/null && tr '\0' ' ' < "/proc/$lpid/cmdline" 2>/dev/null | grep -q testbed-ctl; then
+      say "another testbed-ctl.sh is running an experiment or a deploy: pid $lpid, $lrest"
+      say "wait for it, or stop it: kill $lpid (on the core)"
+      exit 1
+    fi
+    echo "$$ $* (since $(date '+%d %b %H:%M'))" > "$LOCK" ;;
 esac
 case "${1:-}" in
   deploy|up) shift; deploy "$@" ;;
