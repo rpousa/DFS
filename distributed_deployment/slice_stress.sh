@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u
-PGW="http://192.168.0.200:9099"
+PGW="http://192.168.1.210:9099"
 DUR=${1:-60}
 UE_CTR="ue_0"                       # single UE, 3 PDU sessions (one per slice)
 

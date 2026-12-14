@@ -9,7 +9,7 @@ on each host's physical IP and transits both switches as needed.
 ```
                                 ┌──────────────────────────────────────────┐
                                 │          CORE MACHINE  (core-test-pc)    │
-                                │          Host IP: 192.168.0.200          │
+                                │          Host IP: 192.168.1.210          │
                                 │                                          │
                                 │ ┌──────────────────────────────────────┐ │
                                 │ │  5G Core Network Functions           │ │
@@ -32,7 +32,7 @@ on each host's physical IP and transits both switches as needed.
                                 │   br-n3    192.168.100.0/26              │
                                 │   br-sgi   172.18.0.0/24                 │
                                 │                                          │
-                                │ Published on 192.168.0.200:              │
+                                │ Published on 192.168.1.210:              │
                                 │   NGAP  38412/sctp   (amf)               │
                                 │   F1-C  38472/sctp   (cucp)              │
                                 │   E1    38462/sctp   (cucp)              │
@@ -43,7 +43,7 @@ on each host's physical IP and transits both switches as needed.
                                 │   SBI   9090/tcp     (nrf)               │
                                 └─────────────────┬────────────────────────┘
                                                   │ eno1 / eth0
-                                                  │ 192.168.0.200
+                                                  │ 192.168.1.210
                                                   ▼
                     ┌─────────────────────────────────────────────────┐
                     │   SWITCH 1   (Core ↔ Centraloffice spine)       │
@@ -53,11 +53,11 @@ on each host's physical IP and transits both switches as needed.
                     └─────────────┬───────────────────────────────────┘
                                   │
                                   │ eno1 / eth0
-                                  │ 192.168.0.193
+                                  │ 192.168.1.219
                                   ▼
      ┌─────────────────────────────────────────────────────────────────────┐
      │               CENTRALOFFICE MACHINE  (co-test-pc)                   │
-     │               Host IP: 192.168.0.193                                │
+     │               Host IP: 192.168.1.219                                │
      │                                                                     │
      │  ┌───────────────────────────────────────────────────────────────┐  │
      │  │  cuup_co   (gNB_CU_UP_ID=0xe01)                               │  │
@@ -83,7 +83,7 @@ on each host's physical IP and transits both switches as needed.
      │    br-ran  192.168.80.0/26     br-n3  192.168.100.128/26            │
      │    br-sgi  172.18.1.0/24                                            │
      │                                                                     │
-     │  Published on 192.168.0.193:                                        │
+     │  Published on 192.168.1.219:                                        │
      │    F1-C     500/sctp   (du_co listener)                             │
      │    F1-U    2153/udp    (cuup_co — from du_co local + du_e1 @ Edge)  │
      │    F1-U    2156/udp    (du_co)                                      │
@@ -92,7 +92,7 @@ on each host's physical IP and transits both switches as needed.
      │    N4      8805/udp    (upf_co)                                     │
      └────────────────────────────────┬────────────────────────────────────┘
                                       │ eno2 (or second LAN port)
-                                      │ 192.168.0.193
+                                      │ 192.168.1.219
                                       ▼
                   ┌─────────────────────────────────────────────────┐
                   │   SWITCH 2   (Centraloffice ↔ Edge spine)       │
@@ -104,11 +104,11 @@ on each host's physical IP and transits both switches as needed.
                   └─────────────┬───────────────────────────────────┘
                                 │
                                 │ eno1 / eth0
-                                │ 192.168.0.243
+                                │ 192.168.1.221
                                 ▼
      ┌─────────────────────────────────────────────────────────────────────┐
      │                  EDGE MACHINE  (5GEDGE)                             │
-     │                  Host IP: 192.168.0.243                             │
+     │                  Host IP: 192.168.1.221                             │
      │                                                                     │
      │  ┌───────────────────────────────────────────────────────────────┐  │
      │  │  cuup_e    (gNB_CU_UP_ID=0xe02)                               │  │
@@ -142,7 +142,7 @@ on each host's physical IP and transits both switches as needed.
      │    br-ran  192.168.80.128/26   br-n3  192.168.101.128/26            │
      │    br-sgi  172.18.2.0/24                                            │
      │                                                                     │
-     │  Published on 192.168.0.243:                                        │
+     │  Published on 192.168.1.221:                                        │
      │    F1-C    500/sctp   (du_e1)                                       │
      │    F1-C    501/sctp   (du_e2)                                       │
      │    F1-U   2153/udp    (cuup_e — from du_e2 local)                   │
@@ -178,20 +178,20 @@ on each host's physical IP and transits both switches as needed.
 | Flow                 | Source (IP:port)                       | Destination (IP:port)               | Path                        |
 | -------------------- | -------------------------------------- | ----------------------------------- | --------------------------- |
 | NGAP                 | cucp `192.168.71.140:eph`              | amf `192.168.71.132:38412`          | local (core_net)            |
-| E1 — CO CU-UP        | cuup_co `192.168.0.193:eph`            | **`192.168.0.200:38462/sctp`**      | CO → **SW1** → Core         |
-| E1 — Edge CU-UP      | cuup_e `192.168.0.243:eph`             | **`192.168.0.200:38462/sctp`**      | Edge → **SW2 → SW1** → Core |
-| F1-C — du_co         | du_co `192.168.0.193:eph`              | **`192.168.0.200:38472/sctp`**      | CO → **SW1** → Core         |
-| F1-C — du_e1         | du_e1 `192.168.0.243:eph`              | **`192.168.0.200:38472/sctp`**      | Edge → **SW2 → SW1** → Core |
-| F1-C — du_e2         | du_e2 `192.168.0.243:eph`              | **`192.168.0.200:38472/sctp`**      | Edge → **SW2 → SW1** → Core |
-| F1-U — du_e1         | du_e1 `192.168.0.243:eph`              | **`192.168.0.193:2153/udp`**        | Edge → **SW2** → CO         |
+| E1 — CO CU-UP        | cuup_co `192.168.1.219:eph`            | **`192.168.1.210:38462/sctp`**      | CO → **SW1** → Core         |
+| E1 — Edge CU-UP      | cuup_e `192.168.1.221:eph`             | **`192.168.1.210:38462/sctp`**      | Edge → **SW2 → SW1** → Core |
+| F1-C — du_co         | du_co `192.168.1.219:eph`              | **`192.168.1.210:38472/sctp`**      | CO → **SW1** → Core         |
+| F1-C — du_e1         | du_e1 `192.168.1.221:eph`              | **`192.168.1.210:38472/sctp`**      | Edge → **SW2 → SW1** → Core |
+| F1-C — du_e2         | du_e2 `192.168.1.221:eph`              | **`192.168.1.210:38472/sctp`**      | Edge → **SW2 → SW1** → Core |
+| F1-U — du_e1         | du_e1 `192.168.1.221:eph`              | **`192.168.1.219:2153/udp`**        | Edge → **SW2** → CO         |
 | F1-U — du_co         | du_co `192.168.74.141`                 | cuup_co `192.168.74.140:2153`       | local (CO f1u_net)          |
 | F1-U — du_e2         | du_e2 `192.168.84.20`                  | cuup_e `192.168.84.40:2153`         | local (Edge f1u_net)        |
 | E2AP — du_co, cuup_co| CO containers                          | flexric `192.168.71.150:36421-2`    | local (core_net)            |
 | E2AP — cucp          | cucp `192.168.71.140`                  | flexric `192.168.71.150:36421-2`    | local (core_net)            |
-| E2AP — Edge units    | du_e1/e2, cuup_e `192.168.0.243:eph`   | **`192.168.0.193:36421-2/sctp`***   | Edge → **SW2** → CO         |
+| E2AP — Edge units    | du_e1/e2, cuup_e `192.168.1.221:eph`   | **`192.168.1.219:36421-2/sctp`***   | Edge → **SW2** → CO         |
 
-> *Note: Edge compose uses `--e2_agent.near_ric_ip_addr 192.168.0.193`, but
-> FlexRIC actually runs on **Core** (`192.168.0.200`). This is likely a bug —
+> *Note: Edge compose uses `--e2_agent.near_ric_ip_addr 192.168.1.219`, but
+> FlexRIC actually runs on **Core** (`192.168.1.210`). This is likely a bug —
 > see the notes at the bottom of this document.
 
 ---

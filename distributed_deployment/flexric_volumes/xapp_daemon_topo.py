@@ -23,7 +23,7 @@ from topology import (
 # ------------------------------------------------------------------
 # Config
 # ------------------------------------------------------------------
-ONOS_URL       = "http://192.168.0.193:8181/onos/v1"
+ONOS_URL       = "http://192.168.1.219:8181/onos/v1"
 INTERFACE      = "eth0"
 REPORT_PERIOD  = xapp_sdk.Interval_ms_10
 RUN_SECONDS    = 300            # lifetime of the xApp; set to None for forever

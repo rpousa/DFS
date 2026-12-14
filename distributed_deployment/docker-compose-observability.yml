@@ -1,6 +1,6 @@
 # docker-compose-observability.yml
 # Deployed on Core, CO, and Edge.
-# Exposes node + container metrics to Prometheus on Core (192.168.0.200:9090).
+# Exposes node + container metrics to Prometheus on Core (192.168.1.210:9090).
 
 services:
   node_exporter:

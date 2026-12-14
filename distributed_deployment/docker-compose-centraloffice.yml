@@ -1,9 +1,9 @@
 # Docker Compose for Centraloffice Machine
-# Deploy on PC: 192.168.0.193
+# Deploy on PC: 192.168.1.219
 # Components: CU-UP_co + UPF_co + ext_dn_co + DU_co
 #
-# The 5G Core has moved to the Core Machine (192.168.0.200)
-# CU-CP has moved to the Core Machine (192.168.0.200)
+# The 5G Core has moved to the Core Machine (192.168.1.210)
+# CU-CP has moved to the Core Machine (192.168.1.210)
 
 services:
   # ==========================================
@@ -27,9 +27,9 @@ services:
         priority: 900
         interface_name: eth1
     ports:
-      - "192.168.0.193:8085:8085/tcp"
-      - "192.168.0.193:8805:8805/udp"
-      - "192.168.0.193:2152:2152/udp"       # GTP-U N3 (from CU-UP_co)
+      - "192.168.1.219:8085:8085/tcp"
+      - "192.168.1.219:8805:8805/udp"
+      - "192.168.1.219:2152:2152/udp"       # GTP-U N3 (from CU-UP_co)
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -123,7 +123,7 @@ services:
 
   # ==========================================
   # DU Centraloffice (CellID=11111111, PCI=0)
-  # F1-C → CU-CP @ Core (192.168.0.200:38472)
+  # F1-C → CU-CP @ Core (192.168.1.210:38472)
   # F1-U → CU-UP_co (local, 192.168.74.140:2153)
   # ==========================================
 
@@ -144,8 +144,8 @@ services:
 #      f1u_net:
 #        ipv4_address: 192.168.74.141
     ports:
-      - "192.168.0.193:500:500/sctp"         # F1-C local SCTP port
-      - "192.168.0.193:2162:2152/udp"        # F1-U local GTP-U port
+      - "192.168.1.219:500:500/sctp"         # F1-C local SCTP port
+      - "192.168.1.219:2162:2152/udp"        # F1-U local GTP-U port
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -153,7 +153,7 @@ services:
       - ./logs/du_co:/opt/oai-gnb/logs
     environment:
       USE_ADDITIONAL_OPTIONS: >-
-        --e2_agent.near_ric_ip_addr 192.168.0.200
+        --e2_agent.near_ric_ip_addr 192.168.1.210
         --e2_agent.sm_dir /usr/local/lib/flexric/
         --telnetsrv --telnetsrv.shrmod ci,rrc
         -E --rfsim --Active_gNBs gNB-OAI
@@ -164,7 +164,7 @@ services:
         --gNBs.[0].min_rxtxtime 6
         --gNBs.[0].servingCellConfigCommon.[0].physCellId 0
         --MACRLCs.[0].local_n_address 192.168.73.141
-        --MACRLCs.[0].remote_n_address 192.168.0.200
+        --MACRLCs.[0].remote_n_address 192.168.1.210
         --MACRLCs.[0].remote_n_portd 2153
         --MACRLCs.[0].remote_n_portc 38472
         --MACRLCs.[0].tr_s_preference local_L1
@@ -221,8 +221,8 @@ services:
       #   priority: 800
       #   interface_name: eth1
     ports:
-      - "192.168.0.193:2153:2153/udp"       # GTP-U F1-U (inbound from DU_co local + DU_e1 cross-machine)
-      - "192.168.0.193:2154:2152/udp"       # GTP-U N3 (towards UPF_co)
+      - "192.168.1.219:2153:2153/udp"       # GTP-U F1-U (inbound from DU_co local + DU_e1 cross-machine)
+      - "192.168.1.219:2154:2152/udp"       # GTP-U N3 (towards UPF_co)
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -241,13 +241,13 @@ services:
         --log_config.util_log_level info
         --log_config.itti_log_level info
         --log_config.sctp_log_level info
-        --e2_agent.near_ric_ip_addr 192.168.0.200
+        --e2_agent.near_ric_ip_addr 192.168.1.210
         --e2_agent.sm_dir /usr/local/lib/flexric/
         --telnetsrv --telnetsrv.shrmod ci,rrc
         --gNBs.[0].gNB_ID 0xe00
         --gNBs.[0].gNB_CU_UP_ID 0xe01
         --gNBs.[0].E1_INTERFACE.[0].type up
-        --gNBs.[0].E1_INTERFACE.[0].ipv4_cucp 192.168.0.200
+        --gNBs.[0].E1_INTERFACE.[0].ipv4_cucp 192.168.1.210
         --gNBs.[0].E1_INTERFACE.[0].ipv4_cuup 192.168.61.140
         --gNBs.[0].tr_s_preference f1
         --gNBs.[0].local_s_portd 2153

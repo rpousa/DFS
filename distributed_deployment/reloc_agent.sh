@@ -8,10 +8,10 @@
 #   ./reloc_agent.sh stop
 #   ./reloc_agent.sh status
 #
-# RELOC_CTL overrides where reloc-ctl listens (default the core, 192.168.0.200:8095).
+# RELOC_CTL overrides where reloc-ctl listens (default the core, 192.168.1.210:8095).
 set -u
 cd "$(dirname "$0")"
-CTL="${RELOC_CTL:-http://192.168.0.200:8095}"
+CTL="${RELOC_CTL:-http://192.168.1.210:8095}"
 # Own state dir: docker creates ./logs as root (bind mounts), so the agent
 # cannot write there when it runs as the user.
 STATE=".reloc_agent"

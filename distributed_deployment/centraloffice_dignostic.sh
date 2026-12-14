@@ -1,7 +1,7 @@
 #!/bin/bash
 # diagnose-connection.sh - Run on Machine 1
 
-MACHINE2_IP="192.168.0.243"
+MACHINE2_IP="192.168.1.221"
 TEST_PORT="38412"
 
 echo "=== Connection Diagnostic Tool ==="
@@ -48,7 +48,7 @@ timeout 2 bash -c "echo > /dev/tcp/127.0.0.1/$TEST_PORT" && echo "✓ Localhost 
 
 echo ""
 echo "11. Test from physical IP:"
-timeout 2 bash -c "echo > /dev/tcp/192.168.0.193/$TEST_PORT" && echo "✓ Physical IP works" || echo "✗ Physical IP fails"
+timeout 2 bash -c "echo > /dev/tcp/192.168.1.219/$TEST_PORT" && echo "✓ Physical IP works" || echo "✗ Physical IP fails"
 
 echo ""
 echo "12. Docker proxy processes:"

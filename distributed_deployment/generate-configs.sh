@@ -21,20 +21,20 @@ print_info() {
 
 # Get deployment type
 echo "Select deployment mode:"
-echo "  1) Core PC (192.168.0.193)"
-echo "  2) RAN PC (192.168.0.243)"
+echo "  1) Core PC (192.168.1.219)"
+echo "  2) RAN PC (192.168.1.221)"
 echo "  3) All-in-one (single PC)"
 read -p "Enter choice [1-3]: " DEPLOY_MODE
 
 case $DEPLOY_MODE in
     1)
-        CORE_IP="192.168.0.193"
-        RAN_IP="192.168.0.243"
+        CORE_IP="192.168.1.219"
+        RAN_IP="192.168.1.221"
         MODE="core"
         ;;
     2)
-        CORE_IP="192.168.0.193"
-        RAN_IP="192.168.0.243"
+        CORE_IP="192.168.1.219"
+        RAN_IP="192.168.1.221"
         MODE="ran"
         ;;
     3)

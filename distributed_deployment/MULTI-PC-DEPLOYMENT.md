@@ -9,18 +9,18 @@ This guide shows how to deploy a 5G network across multiple physical PCs using t
 ```
 192.168.0.x Physical Network
 │
-├── PC1 (192.168.0.193) - First RAN POP
+├── PC1 (192.168.1.219) - First RAN POP
 │   ├── CU_CP, CU_UP_1, DU_3
 |   ├── FlexRIC 
 │   └── UPF_1, External_DN_1
 │
-├── PC2 (192.168.0.200) - Gateway Core Network Functions (Already configured)
+├── PC2 (192.168.1.210) - Gateway Core Network Functions (Already configured)
 |   ├── MySQL, NRF, AMF, SMF, PCF, NSSF
 │   ├── UDM, UDR, AUSF
 │   ├── UPF, External DN
 │   └── Internet gateway + DNS + routing
 │
-└── PC3 (192.168.0.243) - RAN Components
+└── PC3 (192.168.1.221) - RAN Components
     ├── CU-UP
     ├── DU_1, DU_2, L2 Proxy
     └── UE_x
@@ -32,12 +32,12 @@ This guide shows how to deploy a 5G network across multiple physical PCs using t
 ### All PCs Must Have:
 1. Docker and Docker Compose installed
 2. Network connectivity on 192.168.0.x
-3. Gateway configured (PC 192.168.0.200)
+3. Gateway configured (PC 192.168.1.210)
 4. All required Docker images
 5. Ubuntu 22.04 or 23.04
 
 ### Network Requirements:
-- Gateway PC must be running (192.168.0.200)
+- Gateway PC must be running (192.168.1.210)
 - All PCs can ping each other
 - No firewall blocking Docker ports
 - Sufficient bandwidth between PCs (1Gbps+ recommended)
@@ -48,26 +48,26 @@ This guide shows how to deploy a 5G network across multiple physical PCs using t
 
 ### Step 1: Configure Network on All PCs
 
-#### On Core PC (192.168.0.193)
+#### On Core PC (192.168.1.219)
 ```bash
 # Run client setup script (from network setup)
 chmod +x client-setup.sh
-sudo ./client-setup.sh 192.168.0.200
+sudo ./client-setup.sh 192.168.1.210
 
 # Verify connectivity
-ping 192.168.0.200  # Gateway
-ping 192.168.0.243  # RAN PC
+ping 192.168.1.210  # Gateway
+ping 192.168.1.221  # RAN PC
 ```
 
-#### On RAN PC (192.168.0.243)
+#### On RAN PC (192.168.1.221)
 ```bash
 # Run client setup script
 chmod +x client-setup.sh
-sudo ./client-setup.sh 192.168.0.200
+sudo ./client-setup.sh 192.168.1.210
 
 # Verify connectivity
-ping 192.168.0.200  # Gateway
-ping 192.168.0.193  # Core PC
+ping 192.168.1.210  # Gateway
+ping 192.168.1.219  # Core PC
 ```
 
 ### Step 2: Prepare Docker Images
@@ -84,8 +84,8 @@ docker save mysql:comnetsemu nrf:comnetsemu amf:comnetsemu > core-images.tar
 docker save cucp:comnetsemu du:comnetsemu ue:comnetsemu > ran-images.tar
 
 # Transfer to target PCs
-scp core-images.tar user@192.168.0.193:~/
-scp ran-images.tar user@192.168.0.243:~/
+scp core-images.tar user@192.168.1.219:~/
+scp ran-images.tar user@192.168.1.221:~/
 
 # On target PCs:
 docker load < core-images.tar
@@ -94,30 +94,30 @@ docker load < ran-images.tar
 # Option 3: Use a local registry
 # On gateway PC:
 docker run -d -p 5000:5000 --name registry registry:2
-# Then push/pull images via 192.168.0.200:5000
+# Then push/pull images via 192.168.1.210:5000
 ```
 
 ### Step 3: Configure Firewall Rules
 
-**On Core PC (192.168.0.193):**
+**On Core PC (192.168.1.219):**
 
 ```bash
 # Allow RAN PC to access core services
-sudo ufw allow from 192.168.0.243 to any port 38412  # AMF NGAP
-sudo ufw allow from 192.168.0.243 to any port 8805   # PFCP
-sudo ufw allow from 192.168.0.243 to any port 2152   # GTP-U
-sudo ufw allow from 192.168.0.243 to any port 8080   # NRF HTTP
+sudo ufw allow from 192.168.1.221 to any port 38412  # AMF NGAP
+sudo ufw allow from 192.168.1.221 to any port 8805   # PFCP
+sudo ufw allow from 192.168.1.221 to any port 2152   # GTP-U
+sudo ufw allow from 192.168.1.221 to any port 8080   # NRF HTTP
 
 # Or disable firewall for testing
 sudo ufw disable
 ```
 
-**On RAN PC (192.168.0.243):**
+**On RAN PC (192.168.1.221):**
 
 ```bash
 # Allow Core PC to communicate with RAN
-sudo ufw allow from 192.168.0.193
-sudo ufw allow from 192.168.0.200
+sudo ufw allow from 192.168.1.219
+sudo ufw allow from 192.168.1.210
 
 # Or disable firewall for testing
 sudo ufw disable
@@ -125,7 +125,7 @@ sudo ufw disable
 
 ### Step 4: Prepare Configuration Files
 
-#### Core PC (192.168.0.193)
+#### Core PC (192.168.1.219)
 
 Create directory structure:
 ```bash
@@ -146,12 +146,12 @@ amf:
     bind_addr: 0.0.0.0           # Listen on all interfaces
     port: 38412
   # Point to physical IPs
-  nrf_addr: http://192.168.0.193:8080
+  nrf_addr: http://192.168.1.219:8080
 ```
 
 **Critical: Update CU-CP config to point to physical AMF IP**
 
-#### RAN PC (192.168.0.243)
+#### RAN PC (192.168.1.221)
 
 Create directory structure:
 ```bash
@@ -175,7 +175,7 @@ gNBs = ({
     
     # Point to Core PC physical IP
     amf_ip_address = ({
-        ipv4       = "192.168.0.193";    # <-- Physical IP of Core PC
+        ipv4       = "192.168.1.219";    # <-- Physical IP of Core PC
         ipv6       = "::";
         port       = 38412;
     });
@@ -186,7 +186,7 @@ gNBs = ({
 
 ### Step 5: Deploy Core Network
 
-**On Core PC (192.168.0.193):**
+**On Core PC (192.168.1.219):**
 
 ```bash
 cd ~/5g-core
@@ -216,7 +216,7 @@ docker-compose logs -f amf
 
 ### Step 6: Deploy RAN Components
 
-**On RAN PC (192.168.0.243):**
+**On RAN PC (192.168.1.221):**
 
 ```bash
 cd ~/5g-ran
@@ -250,12 +250,12 @@ sleep 15
 docker-compose ps
 
 # Check connectivity to Core PC
-docker exec cucp ping -c 3 192.168.0.193
+docker exec cucp ping -c 3 192.168.1.219
 ```
 
 ### Step 7: Verification
 
-#### Check Core PC (192.168.0.193)
+#### Check Core PC (192.168.1.219)
 
 ```bash
 # Check all services running
@@ -265,13 +265,13 @@ docker ps
 docker logs amf | grep -i "gnb"
 
 # Check NRF registrations
-curl http://192.168.0.193:8080/nnrf-nfm/v1/nf-instances
+curl http://192.168.1.219:8080/nnrf-nfm/v1/nf-instances
 
 # Check connectivity from RAN PC
-docker logs amf | grep "192.168.0.243"
+docker logs amf | grep "192.168.1.221"
 ```
 
-#### Check RAN PC (192.168.0.243)
+#### Check RAN PC (192.168.1.221)
 
 ```bash
 # Check CU-CP connected to AMF
@@ -284,7 +284,7 @@ docker logs ue_1 | grep -i "attach"
 docker exec ue_1 ip addr show oaitun_ue1
 
 # Test UE connectivity
-docker exec ue_1 ping -I oaitun_ue1 192.168.0.200
+docker exec ue_1 ping -I oaitun_ue1 192.168.1.210
 ```
 
 ## Troubleshooting
@@ -297,7 +297,7 @@ sudo ufw status  # Check firewall
 sudo netstat -tulpn | grep 38412  # Check AMF listening
 
 # Test from RAN PC
-telnet 192.168.0.193 38412
+telnet 192.168.1.219 38412
 
 # Check routing
 ip route show
@@ -306,9 +306,9 @@ ip route show
 ### AMF Not Receiving Connection from CU-CP
 
 1. **Check AMF config**: Must bind to 0.0.0.0
-2. **Check CU-CP config**: Must point to 192.168.0.193
+2. **Check CU-CP config**: Must point to 192.168.1.219
 3. **Check firewall**: Port 38412 must be open
-4. **Check Docker port mapping**: `-p 192.168.0.193:38412:38412`
+4. **Check Docker port mapping**: `-p 192.168.1.219:38412:38412`
 
 ```bash
 # On Core PC
@@ -342,8 +342,8 @@ docker exec upf ip route show
 
 ```bash
 # Verify basic connectivity
-ping 192.168.0.193  # From RAN PC
-ping 192.168.0.243  # From Core PC
+ping 192.168.1.219  # From RAN PC
+ping 192.168.1.221  # From Core PC
 
 # Check if Docker ports are exposed
 docker ps --format "table {{.Names}}\t{{.Ports}}" | grep 38412
@@ -449,9 +449,9 @@ Deploy additional PCs (e.g., 192.168.0.244) with same RAN compose file but diffe
 
 | Component | Virtual IP | Physical Access |
 |-----------|-----------|-----------------|
-| AMF | 192.168.71.132 | 192.168.0.193:38412 |
-| NRF | 192.168.71.130 | 192.168.0.193:8080 |
-| CU-CP | 192.168.71.140 | 192.168.0.243:38472 |
+| AMF | 192.168.71.132 | 192.168.1.219:38412 |
+| NRF | 192.168.71.130 | 192.168.1.219:8080 |
+| CU-CP | 192.168.71.140 | 192.168.1.221:38472 |
 
 ### Essential Commands
 

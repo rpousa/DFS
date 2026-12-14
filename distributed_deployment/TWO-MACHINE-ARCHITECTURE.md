@@ -8,7 +8,7 @@ This deployment splits the 5G network across two physical machines for a distrib
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                        MACHINE 1: 192.168.0.193                         │
+│                        MACHINE 1: 192.168.1.219                         │
 │                    Core Network + Central RAN                            │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                                                                          │
@@ -33,7 +33,7 @@ This deployment splits the 5G network across two physical machines for a distrib
                                 │ F1, E1, N2, N3 Interfaces
                                 │
 ┌───────────────────────────────┴─────────────────────────────────────────┐
-│                        MACHINE 2: 192.168.0.243                         │
+│                        MACHINE 2: 192.168.1.221                         │
 │                  Edge RAN + Edge UPF + UEs                              │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                                                                          │
@@ -61,7 +61,7 @@ This deployment splits the 5G network across two physical machines for a distrib
 
 ## Component Distribution
 
-### Machine 1 (192.168.0.193) - Core + Central RAN
+### Machine 1 (192.168.1.219) - Core + Central RAN
 
 | Component | IP | Port(s) | Purpose |
 |-----------|-------|---------|---------|
@@ -82,7 +82,7 @@ This deployment splits the 5G network across two physical machines for a distrib
 | CU-CP | 192.168.71.140 | 38472 | Control Plane (connects to AMF) |
 | CU-UP | 192.168.71.143 | 2153 | User Plane (connects to UPF) |
 
-### Machine 2 (192.168.0.243) - Edge RAN + UEs
+### Machine 2 (192.168.1.221) - Edge RAN + UEs
 
 | Component | IP | Port(s) | Purpose |
 |-----------|-------|---------|---------|
@@ -131,7 +131,7 @@ This deployment splits the 5G network across two physical machines for a distrib
 ### 1. Deploy Machine 1 First
 
 ```bash
-# On Machine 1 (192.168.0.193)
+# On Machine 1 (192.168.1.219)
 cd /path/to/deployment
 ./deploy-machine1.sh
 ```
@@ -151,7 +151,7 @@ cd /path/to/deployment
 ### 2. Deploy Machine 2 Second
 
 ```bash
-# On Machine 2 (192.168.0.243)
+# On Machine 2 (192.168.1.221)
 cd /path/to/deployment
 ./deploy-machine2.sh
 ```
@@ -326,9 +326,9 @@ docker exec ue_1 ping -I oaitun_ue1 -c 3 192.168.72.161
 
 ```bash
 # From Machine 2, test Machine 1 services
-ping -c 3 192.168.0.193
-telnet 192.168.0.193 38412  # AMF
-curl http://192.168.0.193:8080/nnrf-nfm/v1/nf-instances  # NRF
+ping -c 3 192.168.1.219
+telnet 192.168.1.219 38412  # AMF
+curl http://192.168.1.219:8080/nnrf-nfm/v1/nf-instances  # NRF
 ```
 
 ## Advantages of This Architecture
@@ -362,7 +362,7 @@ curl http://192.168.0.193:8080/nnrf-nfm/v1/nf-instances  # NRF
 - DU can't connect to CU-CP
 
 **Solutions:**
-1. Check network connectivity: `ping 192.168.0.193`
+1. Check network connectivity: `ping 192.168.1.219`
 2. Check firewall: `sudo ufw status`
 3. Verify AMF listening: `ss -tlnp | grep 38412`
 4. Check routing: `ip route show`

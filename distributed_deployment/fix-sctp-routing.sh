@@ -18,7 +18,7 @@
 #
 # Can also be sourced:
 #   source fix-sctp-routing.sh
-#   fix_sctp_routing "docker-compose-core.yml" "192.168.0.200"
+#   fix_sctp_routing "docker-compose-core.yml" "192.168.1.210"
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     set -euo pipefail
@@ -66,7 +66,7 @@ _nft_remove_all_matching() {
 # Returns lines of: container_name host_ip host_port container_port
 #
 # Handles formats:
-#   - "192.168.0.200:38412:38412/sctp"
+#   - "192.168.1.210:38412:38412/sctp"
 #   - "38412:38412/sctp"
 #   - "38412/sctp"  (no host mapping — skip)
 # ==========================================
@@ -601,9 +601,9 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
         echo "and fixes Docker's broken nftables rules."
         echo ""
         echo "Examples:"
-        echo "  $0 docker-compose-core.yml 192.168.0.200"
-        echo "  $0 docker-compose-centraloffice.yml 192.168.0.193"
-        echo "  $0 docker-compose-edge.yml 192.168.0.243"
+        echo "  $0 docker-compose-core.yml 192.168.1.210"
+        echo "  $0 docker-compose-centraloffice.yml 192.168.1.219"
+        echo "  $0 docker-compose-edge.yml 192.168.1.221"
         exit 1
     fi
 

@@ -1,12 +1,12 @@
 #!/bin/bash
 
 # deploy-edge.sh - Deploy CU-UP_e + UPF_e + DU_e1 + DU_e2 + UE_1
-# Deploy on PC: 192.168.0.243
+# Deploy on PC: 192.168.1.221
 #
 # ARCHITECTURE (NEW 3-MACHINE):
-#   Core (192.168.0.200):          5G Core + CU-CP + UPF_core
-#   Centraloffice (192.168.0.193): CU-UP_co + UPF_co + DU_co + FlexRIC
-#   Edge (192.168.0.243):          CU-UP_e + UPF_e + DU_e1 + DU_e2 + UE_1  ← THIS MACHINE
+#   Core (192.168.1.210):          5G Core + CU-CP + UPF_core
+#   Centraloffice (192.168.1.219): CU-UP_co + UPF_co + DU_co + FlexRIC
+#   Edge (192.168.1.221):          CU-UP_e + UPF_e + DU_e1 + DU_e2 + UE_1  ← THIS MACHINE
 #
 # Edge has TWO DUs:
 #   DU_e1: F1-C → Core CU-CP, F1-U → CU-UP_co @ Centraloffice (CROSS-MACHINE)
@@ -16,9 +16,9 @@
 
 set -e
 
-CORE_IP="192.168.0.200"
-CO_IP="192.168.0.193"
-EDGE_IP="192.168.0.243"
+CORE_IP="192.168.1.210"
+CO_IP="192.168.1.219"
+EDGE_IP="192.168.1.221"
 COMPOSE_FILE="docker-compose-edge.yml"
 
 echo "================================================"
@@ -376,7 +376,7 @@ else
             read -p "Test duration in seconds [60]: " DUR; DUR=${DUR:-60}
             ./slice_stress.sh "$DUR"
             print_info "✓ Stress test complete — raw JSON in ./results/"
-            print_info "  Grafana → http://172.31.54.33:3000  (panels: Slice throughput / URLLC jitter)"
+            print_info "  Grafana → http://192.168.1.210:3000  (panels: Slice throughput / URLLC jitter)"
         else
             print_error "slice_stress.sh not found in $(pwd)"
         fi

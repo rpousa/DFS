@@ -26,7 +26,7 @@ from topology import (
 # ============================================================
 # Configuration
 # ============================================================
-ONOS_URL = "http://192.168.0.193:8181/onos/v1"
+ONOS_URL = "http://192.168.1.219:8181/onos/v1"
 INTERFACE = "eth0"
 E2_POLL_INTERVAL = 10
 TEID_POLL_INTERVAL = 5

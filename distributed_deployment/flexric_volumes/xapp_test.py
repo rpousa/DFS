@@ -11,7 +11,7 @@ def extract_criteria(criteria):
 
 if __name__ == "__main__":
     devices = {}
-    onos_url = "http://192.168.0.193:8181/onos/v1"
+    onos_url = "http://192.168.1.219:8181/onos/v1"
     interface = "eth0"
     devices_from_onos = get_devices(onos_url, interface)
     # global maps

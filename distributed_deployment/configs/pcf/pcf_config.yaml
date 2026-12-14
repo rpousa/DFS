@@ -20,8 +20,8 @@
 ################################################################################
 
 # OAI CN Configuration File - Two-Machine Deployment
-# Machine 1 (192.168.0.193): Core Network + CU-CP + CU-UP
-# Machine 2 (192.168.0.243): Edge RAN + Edge UPF + UEs
+# Machine 1 (192.168.1.219): Core Network + CU-CP + CU-UP
+# Machine 2 (192.168.1.221): Edge RAN + Edge UPF + UEs
 #
 # IMPORTANT: This file is used by ALL NFs on BOTH machines
 # NFs use Docker bridge IPs (192.168.71.x) internally
@@ -50,7 +50,7 @@ nfs:
       interface_name: eth0
     n2:
       interface_name: eth0
-      port: 38412                     # Exposed on 192.168.0.193:38412 for Machine 2 CU-CP
+      port: 38412                     # Exposed on 192.168.1.219:38412 for Machine 2 CU-CP
 
   smf:
     host: 192.168.71.133              # SMF on Machine 1 (Docker IP)
@@ -60,7 +60,7 @@ nfs:
       interface_name: eth0
     n4:
       interface_name: eth0
-      port: 8805                      # Exposed on 192.168.0.193:8805 for Machine 2 UPF
+      port: 8805                      # Exposed on 192.168.1.219:8805 for Machine 2 UPF
 
   upf:
     host: 192.168.71.134              # Primary UPF on Machine 1 (Docker IP)
@@ -70,7 +70,7 @@ nfs:
       interface_name: eth0
     n3:
       interface_name: eth0
-      port: 2152                      # Exposed on 192.168.0.193:2152 for Machine 2 CU-UP
+      port: 2152                      # Exposed on 192.168.1.219:2152 for Machine 2 CU-UP
     n4:
       interface_name: eth0
       port: 8805
@@ -130,7 +130,7 @@ nfs:
   nrf:
     host: 192.168.71.130              # NRF on Machine 1 (Docker IP)
     sbi:
-      port: 9090                      # Exposed on 192.168.0.193:9090 for Machine 2
+      port: 9090                      # Exposed on 192.168.1.219:9090 for Machine 2
       api_version: v1
       interface_name: eth0
 
@@ -333,25 +333,25 @@ nssf:
 # Two-Machine Deployment Notes:
 #
 # 1. NETWORK ARCHITECTURE:
-#    - All Core NFs run on Machine 1 (192.168.0.193)
+#    - All Core NFs run on Machine 1 (192.168.1.219)
 #    - Docker bridge networks use 192.168.71.x/26 range
 #    - Physical host ports expose critical services
 #
 # 2. CROSS-MACHINE COMMUNICATION:
 #    Machine 2 components connect to Machine 1 via:
-#    - CU-CP → AMF: 192.168.0.193:38412 (N2/NGAP)
-#    - DU → CU-CP: 192.168.0.193:38472 (F1-C)
-#    - DU → CU-UP: 192.168.0.193:2153 (F1-U)
-#    - CU-UP → UPF: 192.168.0.193:2152 (N3/GTP-U)
-#    - Edge UPF → SMF: 192.168.0.193:8805 (N4/PFCP)
-#    - All NFs → NRF: 192.168.0.193:9090 (Service Discovery)
+#    - CU-CP → AMF: 192.168.1.219:38412 (N2/NGAP)
+#    - DU → CU-CP: 192.168.1.219:38472 (F1-C)
+#    - DU → CU-UP: 192.168.1.219:2153 (F1-U)
+#    - CU-UP → UPF: 192.168.1.219:2152 (N3/GTP-U)
+#    - Edge UPF → SMF: 192.168.1.219:8805 (N4/PFCP)
+#    - All NFs → NRF: 192.168.1.219:9090 (Service Discovery)
 #
 # 3. NRF SERVICE DISCOVERY:
 #    - NRF runs on Machine 1
 #    - All NFs register with NRF at startup
 #    - Machine 2 NFs can discover Machine 1 services via NRF
 #    - NRF accessible at: http://192.168.71.130:9090 (internal)
-#                         http://192.168.0.193:9090 (external)
+#                         http://192.168.1.219:9090 (external)
 #
 # 4. UPF DEPLOYMENT:
 #    - Primary UPF on Machine 1: 192.168.71.134

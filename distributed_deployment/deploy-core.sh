@@ -1,13 +1,13 @@
 #!/bin/bash
 
 # deploy-core.sh - Deploy 5G Core + CU-CP + UPF_core on Core Machine
-# Deploy on PC: 192.168.0.200
+# Deploy on PC: 192.168.1.210
 
 set -e
 
-CORE_IP="192.168.0.200"
-CO_IP="192.168.0.193"
-EDGE_IP="192.168.0.243"
+CORE_IP="192.168.1.210"
+CO_IP="192.168.1.219"
+EDGE_IP="192.168.1.221"
 COMPOSE_FILE="docker-compose-core.yml"
 
 echo "================================================"
@@ -262,7 +262,7 @@ echo ""
 docker compose -f "$COMPOSE_FILE" ps
 echo ""
 
-GRAFANA_BIND_IP="172.31.54.33"
+GRAFANA_BIND_IP="192.168.1.210"
 
 
 verify_sctp_routing "$COMPOSE_FILE" "$CORE_IP"

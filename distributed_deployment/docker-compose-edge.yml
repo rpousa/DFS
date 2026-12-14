@@ -1,5 +1,5 @@
 # Docker Compose for Edge Machine
-# Deploy on PC: 192.168.0.243
+# Deploy on PC: 192.168.1.221
 # Components: CU-UP_e + UPF_e + ext_dn_e + DU_e1 + DU_e2 + UE_1
 
 services:
@@ -24,9 +24,9 @@ services:
         priority: 900
         interface_name: eth1
     ports:
-      - "192.168.0.243:8085:8085/tcp"
-      - "192.168.0.243:8805:8805/udp"
-      - "192.168.0.243:2152:2152/udp"       # GTP-U N3 (from CU-UP_e)
+      - "192.168.1.221:8085:8085/tcp"
+      - "192.168.1.221:8805:8805/udp"
+      - "192.168.1.221:2152:2152/udp"       # GTP-U N3 (from CU-UP_e)
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -121,7 +121,7 @@ services:
   # ==========================================
   # Edge CU-UP (gNB_CU_UP_ID=0xe02)
   # Serves: DU_e2 (local)
-  # E1 → CU-CP @ Core (192.168.0.200:38462)
+  # E1 → CU-CP @ Core (192.168.1.210:38462)
   # ==========================================
 
   cuup_e:
@@ -141,8 +141,8 @@ services:
       #  priority: 800
       #  interface_name: eth1
     ports:
-      - "192.168.0.243:2153:2153/udp"       # GTP-U F1-U (inbound from DU_e2 local)
-      - "192.168.0.243:2154:2152/udp"       # GTP-U N3 (towards UPF_e)
+      - "192.168.1.221:2153:2153/udp"       # GTP-U F1-U (inbound from DU_e2 local)
+      - "192.168.1.221:2154:2152/udp"       # GTP-U N3 (towards UPF_e)
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -161,13 +161,13 @@ services:
         --log_config.util_log_level info
         --log_config.itti_log_level info
         --log_config.sctp_log_level info
-        --e2_agent.near_ric_ip_addr 192.168.0.200
+        --e2_agent.near_ric_ip_addr 192.168.1.210
         --e2_agent.sm_dir /usr/local/lib/flexric/
         --telnetsrv --telnetsrv.shrmod ci,rrc
         --gNBs.[0].gNB_ID 0xe00
         --gNBs.[0].gNB_CU_UP_ID 0xe02
         --gNBs.[0].E1_INTERFACE.[0].type up
-        --gNBs.[0].E1_INTERFACE.[0].ipv4_cucp 192.168.0.200
+        --gNBs.[0].E1_INTERFACE.[0].ipv4_cucp 192.168.1.210
         --gNBs.[0].E1_INTERFACE.[0].ipv4_cuup 192.168.81.140
         --gNBs.[0].tr_s_preference f1
         --gNBs.[0].local_s_portd 2153
@@ -194,8 +194,8 @@ services:
 
   # ==========================================
   # DU_e1 (CellID=22222222, PCI=1)
-  # F1-C → CU-CP @ Core (192.168.0.200:38472)
-  # F1-U → CU-UP_co @ Centraloffice (192.168.0.193:2153) CROSS-MACHINE
+  # F1-C → CU-CP @ Core (192.168.1.210:38472)
+  # F1-U → CU-UP_co @ Centraloffice (192.168.1.219:2153) CROSS-MACHINE
   # ==========================================
 
   du_e1:
@@ -215,8 +215,8 @@ services:
       #f1u_net:
       #  ipv4_address: 192.168.84.151
     ports:
-      - "192.168.0.243:500:500/sctp"         # F1-C local SCTP port
-      - "192.168.0.243:2162:2152/udp"        # F1-U local GTP-U port
+      - "192.168.1.221:500:500/sctp"         # F1-C local SCTP port
+      - "192.168.1.221:2162:2152/udp"        # F1-U local GTP-U port
     devices:
       - /dev/net/tun:/dev/net/tun
     ipc: host
@@ -229,7 +229,7 @@ services:
     #  - cirdb_data:/cirdb:ro      # CIR database
     environment:
       USE_ADDITIONAL_OPTIONS: >-
-        --e2_agent.near_ric_ip_addr 192.168.0.200
+        --e2_agent.near_ric_ip_addr 192.168.1.210
         --e2_agent.sm_dir /usr/local/lib/flexric/
         --telnetsrv --telnetsrv.shrmod ci,rrc
         --Active_gNBs gNB-OAI
@@ -239,7 +239,7 @@ services:
         --gNBs.[0].nr_cellid 22222222
         --gNBs.[0].servingCellConfigCommon.[0].physCellId 1
         --MACRLCs.[0].local_n_address 192.168.83.151
-        --MACRLCs.[0].remote_n_address 192.168.0.200
+        --MACRLCs.[0].remote_n_address 192.168.1.210
         --MACRLCs.[0].remote_n_portd 2153                     
         --MACRLCs.[0].tr_s_preference local_L1
         --MACRLCs.[0].tr_n_preference f1
@@ -297,7 +297,7 @@ services:
     # --gNBs.[0].TIMERS.t310 2000
     # --gNBs.[0].TIMERS.t311 30000
     # --gNBs.[0].TIMERS.t319 2000
-    # --MACRLCs.[0].remote_n_address_f1u 192.168.0.193
+    # --MACRLCs.[0].remote_n_address_f1u 192.168.1.219
     depends_on:
       cuup_e:
         condition: service_healthy
@@ -380,95 +380,95 @@ services:
       sh -c "sleep 1 &&
              /tini -sv -- /opt/oai-nr-ue/bin/entrypoint.sh /opt/oai-nr-ue/bin/nr-uesoftmodem 2>&1 "
 
-  ue_1:
-    image: ue:comnetsemu
-    profiles: ["multi-ue"]
-    container_name: ue_1
-    hostname: ue_1
-    cap_add:
-      - NET_ADMIN
-      - NET_RAW
-      - SYS_NICE
-    networks:
-      ran_net:
-        ipv4_address: 192.168.80.169
-    devices:
-      - /dev/net/tun:/dev/net/tun
-    ipc: host
-    volumes:
-      - ./configs/ue_1/nrue1.vrtsim.yaml:/opt/oai-nr-ue/etc/nr-ue.yaml
-      - ./configs/ue_1/uecap_ports2.xml:/opt/oai-nr-ue/etc/uecap.xml
-      - ./logs/ue_1:/opt/oai-nr-ue/logs
-      - vrtsim_ipc:/vrtsim
-    environment:
-      USE_ADDITIONAL_OPTIONS: >-
-        --device.name vrtsim
-        --vrtsim.role client
-        --vrtsim.ue_id 1
-        --vrtsim.connection_descriptor /vrtsim/vrtsim_connection
-        -r 273 --numerology 1 -C 3450720000
-        --ssb 1518
-        --ue-nb-ant-tx 2 --ue-nb-ant-rx 2
-        --uecap_file /opt/oai-nr-ue/etc/uecap.xml
-        --log_config.global_log_options level,nocolor,time
-    depends_on:
-      du_e1:
-        condition: service_started
-    cpuset: "13-16"
-    cpus: 4.0
-    cpu_shares: 4096
-    ulimits:
-      memlock: -1
-      nofile: 1048576
-      rtprio: 80
-    command: >
-      sh -c "sleep 1 &&
-             /tini -sv -- /opt/oai-nr-ue/bin/entrypoint.sh /opt/oai-nr-ue/bin/nr-uesoftmodem 2>&1 "
+  # ue_1:
+  #   image: ue:comnetsemu
+  #   profiles: ["multi-ue"]
+  #   container_name: ue_1
+  #   hostname: ue_1
+  #   cap_add:
+  #     - NET_ADMIN
+  #     - NET_RAW
+  #     - SYS_NICE
+  #   networks:
+  #     ran_net:
+  #       ipv4_address: 192.168.80.169
+  #   devices:
+  #     - /dev/net/tun:/dev/net/tun
+  #   ipc: host
+  #   volumes:
+  #     - ./configs/ue_1/nrue1.vrtsim.yaml:/opt/oai-nr-ue/etc/nr-ue.yaml
+  #     - ./configs/ue_1/uecap_ports2.xml:/opt/oai-nr-ue/etc/uecap.xml
+  #     - ./logs/ue_1:/opt/oai-nr-ue/logs
+  #     - vrtsim_ipc:/vrtsim
+  #   environment:
+  #     USE_ADDITIONAL_OPTIONS: >-
+  #       --device.name vrtsim
+  #       --vrtsim.role client
+  #       --vrtsim.ue_id 1
+  #       --vrtsim.connection_descriptor /vrtsim/vrtsim_connection
+  #       -r 273 --numerology 1 -C 3450720000
+  #       --ssb 1518
+  #       --ue-nb-ant-tx 2 --ue-nb-ant-rx 2
+  #       --uecap_file /opt/oai-nr-ue/etc/uecap.xml
+  #       --log_config.global_log_options level,nocolor,time
+  #   depends_on:
+  #     du_e1:
+  #       condition: service_started
+  #   cpuset: "13-16"
+  #   cpus: 4.0
+  #   cpu_shares: 4096
+  #   ulimits:
+  #     memlock: -1
+  #     nofile: 1048576
+  #     rtprio: 80
+  #   command: >
+  #     sh -c "sleep 1 &&
+  #            /tini -sv -- /opt/oai-nr-ue/bin/entrypoint.sh /opt/oai-nr-ue/bin/nr-uesoftmodem 2>&1 "
 
-  ue_2:
-    image: ue:comnetsemu
-    profiles: ["multi-ue"]
-    container_name: ue_2
-    hostname: ue_2
-    cap_add:
-      - NET_ADMIN
-      - NET_RAW
-      - SYS_NICE
-    networks:
-      ran_net:
-        ipv4_address: 192.168.80.170
-    devices:
-      - /dev/net/tun:/dev/net/tun
-    ipc: host
-    volumes:
-      - ./configs/ue_1/nrue2.vrtsim.yaml:/opt/oai-nr-ue/etc/nr-ue.yaml
-      - ./configs/ue_1/uecap_ports2.xml:/opt/oai-nr-ue/etc/uecap.xml
-      - ./logs/ue_2:/opt/oai-nr-ue/logs
-      - vrtsim_ipc:/vrtsim
-    environment:
-      USE_ADDITIONAL_OPTIONS: >-
-        --device.name vrtsim
-        --vrtsim.role client
-        --vrtsim.ue_id 2
-        --vrtsim.connection_descriptor /vrtsim/vrtsim_connection
-        -r 273 --numerology 1 -C 3450720000
-        --ssb 1518
-        --ue-nb-ant-tx 2 --ue-nb-ant-rx 2
-        --uecap_file /opt/oai-nr-ue/etc/uecap.xml
-        --log_config.global_log_options level,nocolor,time
-    depends_on:
-      du_e1:
-        condition: service_started
-    cpuset: "17-20"
-    cpus: 4.0
-    cpu_shares: 4096
-    ulimits:
-      memlock: -1
-      nofile: 1048576
-      rtprio: 80
-    command: >
-      sh -c "sleep 1 &&
-             /tini -sv -- /opt/oai-nr-ue/bin/entrypoint.sh /opt/oai-nr-ue/bin/nr-uesoftmodem 2>&1 "
+  # ue_2:
+  #   image: ue:comnetsemu
+  #   profiles: ["multi-ue"]
+  #   container_name: ue_2
+  #   hostname: ue_2
+  #   cap_add:
+  #     - NET_ADMIN
+  #     - NET_RAW
+  #     - SYS_NICE
+  #   networks:
+  #     ran_net:
+  #       ipv4_address: 192.168.80.170
+  #   devices:
+  #     - /dev/net/tun:/dev/net/tun
+  #   ipc: host
+  #   volumes:
+  #     - ./configs/ue_1/nrue2.vrtsim.yaml:/opt/oai-nr-ue/etc/nr-ue.yaml
+  #     - ./configs/ue_1/uecap_ports2.xml:/opt/oai-nr-ue/etc/uecap.xml
+  #     - ./logs/ue_2:/opt/oai-nr-ue/logs
+  #     - vrtsim_ipc:/vrtsim
+  #   environment:
+  #     USE_ADDITIONAL_OPTIONS: >-
+  #       --device.name vrtsim
+  #       --vrtsim.role client
+  #       --vrtsim.ue_id 2
+  #       --vrtsim.connection_descriptor /vrtsim/vrtsim_connection
+  #       -r 273 --numerology 1 -C 3450720000
+  #       --ssb 1518
+  #       --ue-nb-ant-tx 2 --ue-nb-ant-rx 2
+  #       --uecap_file /opt/oai-nr-ue/etc/uecap.xml
+  #       --log_config.global_log_options level,nocolor,time
+  #   depends_on:
+  #     du_e1:
+  #       condition: service_started
+  #   cpuset: "17-20"
+  #   cpus: 4.0
+  #   cpu_shares: 4096
+  #   ulimits:
+  #     memlock: -1
+  #     nofile: 1048576
+  #     rtprio: 80
+  #   command: >
+  #     sh -c "sleep 1 &&
+  #            /tini -sv -- /opt/oai-nr-ue/bin/entrypoint.sh /opt/oai-nr-ue/bin/nr-uesoftmodem 2>&1 "
 
   # ------------------------------------------
   # Previous setup, kept for switching back: one container, 3 UEs over

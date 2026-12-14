@@ -1,5 +1,5 @@
 # Docker Compose for Core Machine
-# Deploy on PC: 192.168.0.200
+# Deploy on PC: 192.168.1.210
 # Components: 5G Core + CU-CP + UPF_core + ext_dn_core
 
 services:
@@ -18,8 +18,8 @@ services:
       core_net:
         ipv4_address: 192.168.71.131
     ports:
-      - "192.168.0.200:3306:3306/tcp"
-      - "192.168.0.200:33060:33060/tcp"
+      - "192.168.1.210:3306:3306/tcp"
+      - "192.168.1.210:33060:33060/tcp"
     volumes:
       - ./configs/mysql/oai_db_w_pcf.sql:/docker-entrypoint-initdb.d/oai_db.sql
       # - ./configs/pcf/dbs/DnnPolicyDecision.sql:/docker-entrypoint-initdb.d/DnnPolicyDecision.sql
@@ -58,9 +58,9 @@ services:
       core_net:
         ipv4_address: 192.168.71.130
     ports:
-      - "192.168.0.200:80:80/tcp"
-      - "192.168.0.200:8080:8080/tcp"
-      - "192.168.0.200:9090:9090/tcp"
+      - "192.168.1.210:80:80/tcp"
+      - "192.168.1.210:8080:8080/tcp"
+      - "192.168.1.210:9090:9090/tcp"
     volumes:
       - ./configs/nrf/nrf_config.yaml:/openair-nrf/etc/config.yaml
       - ./logs/nrf:/openair-nrf/logs
@@ -85,9 +85,9 @@ services:
       core_net:
         ipv4_address: 192.168.71.132
     ports:
-      - "192.168.0.200:38412:38412/sctp"    # NGAP
-      - "192.168.0.200:9094:80/tcp"
-      - "192.168.0.200:9104:8080/tcp"
+      - "192.168.1.210:38412:38412/sctp"    # NGAP
+      - "192.168.1.210:9094:80/tcp"
+      - "192.168.1.210:9104:8080/tcp"
     volumes:
       - ./configs/amf/amf_config.yaml:/openair-amf/etc/config.yaml
       - ./logs/amf:/openair-amf/logs
@@ -117,9 +117,9 @@ services:
       core_net:
         ipv4_address: 192.168.71.133
     ports:
-      - "192.168.0.200:9091:80/tcp"
-      - "192.168.0.200:9101:8080/tcp"
-      - "192.168.0.200:8805:8805/udp"       # PFCP
+      - "192.168.1.210:9091:80/tcp"
+      - "192.168.1.210:9101:8080/tcp"
+      - "192.168.1.210:8805:8805/udp"       # PFCP
     volumes:
       - ./configs/smf/smf_config.yaml:/openair-smf/etc/config.yaml
       - ./logs/smf:/openair-smf/logs
@@ -148,8 +148,8 @@ services:
       core_net:
         ipv4_address: 192.168.71.139
     ports:
-      - "192.168.0.200:9092:80/tcp"
-      - "192.168.0.200:9102:9090/tcp"
+      - "192.168.1.210:9092:80/tcp"
+      - "192.168.1.210:9102:9090/tcp"
     volumes:
       - ./configs/pcf/pcf_config.yaml:/openair-pcf/etc/config.yaml
       - ./configs/pcf/pcc_rules.yaml:/openair-pcf/policies/pcc_rules/pcc_rules.yaml
@@ -176,8 +176,8 @@ services:
       core_net:
         ipv4_address: 192.168.71.135
     ports:
-      - "192.168.0.200:9093:80/tcp"
-      - "192.168.0.200:9103:8080/tcp"
+      - "192.168.1.210:9093:80/tcp"
+      - "192.168.1.210:9103:8080/tcp"
     volumes:
       - ./configs/nssf/nssf_config.yaml:/openair-nssf/etc/config.yaml
       - ./configs/nssf/nssf_slice_config.yaml:/openair-nssf/etc/nssf_slice_config.yaml  
@@ -202,8 +202,8 @@ services:
       core_net:
         ipv4_address: 192.168.71.136
     ports:
-      - "192.168.0.200:9095:80/tcp"
-      - "192.168.0.200:9105:8080/tcp"
+      - "192.168.1.210:9095:80/tcp"
+      - "192.168.1.210:9105:8080/tcp"
     volumes:
       - ./configs/udm/udm_config.yaml:/openair-udm/etc/config.yaml
       - ./logs/udm:/openair-udm/logs
@@ -227,7 +227,7 @@ services:
       core_net:
         ipv4_address: 192.168.71.137
     ports:
-      - "192.168.0.200:9096:80/tcp"
+      - "192.168.1.210:9096:80/tcp"
     volumes:
       - ./configs/udr/udr_config.yaml:/openair-udr/etc/config.yaml
       - ./logs/udr:/openair-udr/logs
@@ -252,7 +252,7 @@ services:
       core_net:
         ipv4_address: 192.168.71.138
     ports:
-      - "192.168.0.200:9097:80/tcp"
+      - "192.168.1.210:9097:80/tcp"
     volumes:
       - ./configs/ausf/ausf_config.yaml:/openair-ausf/etc/config.yaml
       - ./logs/ausf:/openair-ausf/logs
@@ -286,9 +286,9 @@ services:
         priority: 900
         interface_name: eth1
     ports:
-      - "192.168.0.200:8085:8085/tcp"
-      - "192.168.0.200:8086:8805/udp"
-      - "192.168.0.200:2152:2152/udp"       # GTP-U N3
+      - "192.168.1.210:8085:8085/tcp"
+      - "192.168.1.210:8086:8805/udp"
+      - "192.168.1.210:2152:2152/udp"       # GTP-U N3
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
@@ -402,13 +402,12 @@ services:
       core_net:
         ipv4_address: 192.168.71.150
     ports:
-      - "192.168.0.200:36421:36421/sctp"
-      - "192.168.0.200:36422:36422/sctp"
-      - "192.168.0.200:9464:9464/tcp"
+      - "192.168.1.210:36421:36421/sctp"
+      - "192.168.1.210:36422:36422/sctp"
+      - "192.168.1.210:9464:9464/tcp"
       # reloc-ctl: the dashboard's buttons (browser) and the log agents (other machines).
       # Host port 8095: 8085 is the UPF's on every machine.
-      - "172.31.54.33:8095:8085/tcp"
-      - "192.168.0.200:8095:8085/tcp"
+      - "192.168.1.210:8095:8085/tcp"
     volumes:
       - ./configs/flexric:/usr/local/etc/flexric
       - ./logs/flexric:/usr/local/etc/flexric_logs
@@ -467,8 +466,8 @@ services:
       core_net:
         ipv4_address: 192.168.71.140
     ports:
-      - "192.168.0.200:38472:38472/sctp"    # F1-C (inbound from all DUs)
-      - "192.168.0.200:38462:38462/sctp"    # E1 (inbound from all CU-UPs)
+      - "192.168.1.210:38472:38472/sctp"    # F1-C (inbound from all DUs)
+      - "192.168.1.210:38462:38462/sctp"    # E1 (inbound from all CU-UPs)
     volumes:
       - ./configs/cucp/gnb-cucp.sa.f1.conf:/opt/oai-gnb/etc/gnb.conf
       - ./logs/cucp:/opt/oai-gnb/logs
@@ -526,7 +525,7 @@ services:
       core_net:
         ipv4_address: 192.168.71.180
     ports:
-      - "192.168.0.200:9080:9080/tcp"
+      - "192.168.1.210:9080:9080/tcp"
     volumes:
       - ./configs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./configs/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -562,7 +561,7 @@ services:
       core_net:
         ipv4_address: 192.168.71.181
     ports:
-      - "172.31.54.33:3000:3000/tcp"
+      - "192.168.1.210:3000:3000/tcp"
     volumes:
       - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./configs/grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -576,8 +575,8 @@ services:
       - GF_SERVER_HTTP_ADDR=0.0.0.0
       - GF_SERVER_HTTP_PORT=3000
       - GF_SERVER_PROTOCOL=http
-      - GF_SERVER_DOMAIN=172.31.54.33
-      - GF_SERVER_ROOT_URL=http://172.31.54.33:3000/
+      - GF_SERVER_DOMAIN=192.168.1.210
+      - GF_SERVER_ROOT_URL=http://192.168.1.210:3000/
       - GF_SERVER_SERVE_FROM_SUB_PATH=false
       - GF_SECURITY_COOKIE_SECURE=false       # set true once you put TLS in front
       - GF_AUTH_ANONYMOUS_ENABLED=false
@@ -603,7 +602,7 @@ services:
         ipv4_address: 192.168.71.182
     #command: ["--web.listen-address=:9098"]     
     ports:
-      - "192.168.0.200:9099:9091/tcp"
+      - "192.168.1.210:9099:9091/tcp"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:9091/-/healthy"]

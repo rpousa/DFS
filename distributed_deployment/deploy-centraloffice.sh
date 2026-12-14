@@ -1,18 +1,18 @@
 #!/bin/bash
 
 # deploy-centraloffice.sh - Deploy CU-UP_co + UPF_co + DU_co + FlexRIC
-# Deploy on PC: 192.168.0.193
+# Deploy on PC: 192.168.1.219
 #
 # ARCHITECTURE (NEW 3-MACHINE):
-#   Core (192.168.0.200):          5G Core + CU-CP + UPF_core + ext_dn_core
-#   Centraloffice (192.168.0.193): CU-UP_co + UPF_co + ext_dn_co + DU_co + FlexRIC  ← THIS MACHINE
-#   Edge (192.168.0.243):          CU-UP_e + UPF_e + ext_dn_e + DU_e1 + DU_e2 + UE_1
+#   Core (192.168.1.210):          5G Core + CU-CP + UPF_core + ext_dn_core
+#   Centraloffice (192.168.1.219): CU-UP_co + UPF_co + ext_dn_co + DU_co + FlexRIC  ← THIS MACHINE
+#   Edge (192.168.1.221):          CU-UP_e + UPF_e + ext_dn_e + DU_e1 + DU_e2 + UE_1
 
 set -e
 
-CORE_IP="192.168.0.200"
-CO_IP="192.168.0.193"
-EDGE_IP="192.168.0.243"
+CORE_IP="192.168.1.210"
+CO_IP="192.168.1.219"
+EDGE_IP="192.168.1.221"
 COMPOSE_FILE="docker-compose-centraloffice.yml"
 
 echo "================================================"
