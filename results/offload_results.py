@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """offload_results.py - analysis of offload_dfsa Study A (static placement).
 
+    python3 offload_results.py                      # every full study in results/data, pooled,
+                                                    # into results/data/studyA_combined
     python3 offload_results.py results/data/offload_studyA_<date> [more study folders] [--out DIR] [--no-plots]
+
+With no study folder (or a data folder holding offload_studyA_* folders), every finished
+study there (DONE written) of preset oat is taken; --with-quick adds the quick checks.
 
 Reads every run folder (NNN_<placement>_<kind>[_model]/) written by app/study-a.sh:
     meta.env       configuration, serving CU-UP, netem, clock offsets, batch start/end
@@ -477,15 +482,39 @@ def figures(cfgs, out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("study", nargs="+")
+    ap.add_argument("study", nargs="*", help="study folders, or a data folder (default: results/data)")
+    ap.add_argument("--with-quick", action="store_true", help="with a data folder: also the preset-quick checks")
     ap.add_argument("--out", default="")
     ap.add_argument("--no-plots", action="store_true")
     ap.add_argument("--keep-all", action="store_true", help="no validity checks: every run counts")
     ap.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
                     help="leave out runs whose <study>/<run> matches this glob (repeatable)")
     a = ap.parse_args()
-    studies = [Path(p) for p in a.study]
-    out = Path(a.out) if a.out else studies[0] / "plots"
+    studies, data_dir = [], None
+    for p in (a.study or [str(Path(__file__).resolve().parent / "data")]):
+        p = Path(p)
+        if p.is_dir() and not any(d.name[:3].isdigit() for d in p.iterdir()) and any(p.glob("offload_studyA_*")):
+            data_dir = p
+            for sd in sorted(p.glob("offload_studyA_*")):
+                meta = {}
+                try:
+                    import json
+                    meta = json.loads((sd / "study.json").read_text())
+                except (OSError, ValueError):
+                    pass
+                if not (sd / "DONE").exists():
+                    print("skipped %s: not finished (no DONE)" % sd.name)
+                elif meta.get("preset") != "oat" and not a.with_quick:
+                    print("skipped %s: preset %s (a check; --with-quick takes it)" % (sd.name, meta.get("preset", "?")))
+                else:
+                    studies.append(sd)
+        else:
+            studies.append(p)
+    if not studies:
+        print("no study folders found")
+        return 1
+    print("studies: %s" % ", ".join(sd.name for sd in studies))
+    out = Path(a.out) if a.out else (data_dir / "studyA_combined" if data_dir else studies[0] / "plots")
     out.mkdir(parents=True, exist_ok=True)
     runs = []
     for study in studies:

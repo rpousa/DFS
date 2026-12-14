@@ -61,7 +61,7 @@ bash testbed.sh offload --preset quick --reps 1   # 6 configurations, 10 tasks e
 bash testbed.sh --detach offload --only co        # only the centraloffice configurations (to complete a study)
 ```
 
-The driver is `study-a.sh`, sourced by `testbed-ctl.sh offload`. Options: `--n` tasks per run, `--reps`, `--seed`, `--only co,edge,ue`. Results go to `../results/data/offload_studyA_<date>/`. To analyse several study folders together: `python3 ../results/offload_results.py STUDY1 STUDY2 --out DIR`.
+The driver is `study-a.sh`, sourced by `testbed-ctl.sh offload`. Options: `--n` tasks per run, `--reps`, `--seed`, `--only co,edge,ue`. Results go to `../results/data/offload_studyA_<date>/`. To analyse everything there is: `python3 ../results/offload_results.py`. It takes every finished `oat` study in `results/data` (quick checks only with `--with-quick`), pools them, and writes `results/data/studyA_combined`. Or give study folders: `python3 ../results/offload_results.py STUDY1 STUDY2 --out DIR`.
 
 Only one experiment or deploy runs at a time: `testbed-ctl.sh` takes a lock (`logs/.testbed-ctl.lock`), and a second `offload`, `campaign`, `run` or `up` started meanwhile stops at once and says what is running.
 
