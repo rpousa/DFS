@@ -20,9 +20,17 @@ Writes to OUT (default <first study>/plots):
                    throttling, extra host energy per task above the idle baseline
     configs.csv    one line per configuration, all repetitions pooled (task times) or
                    their median (per-run figures)
-    summary.md     the configurations as a table
-    figures        t_total against work, payload, UE CPU quota and distance; YOLOX per
-                   model; where the time goes (network, queue, compute) at the default
+    summary.md     the configurations as a table, the crossovers and break-even distances,
+                   the UE energy model, the runs left out
+    crossover.csv  work at which offloading starts to pay (per server and payload), payload
+                   at which it stops paying (default work), centraloffice time against
+                   distance (slope) and the distance at which it stops beating local / the edge
+    figures        01-03 t_total against work, payload, UE CPU quota; 04 against distance,
+                   one panel per work level; 05 YOLOX per model; 06 where the time goes at the
+                   default; 07 the work crossover per payload; 08 server contention
+UE energy model: 3GPP TR 38.840 relative power units for the radio (uplink for the payload,
+PDCCH monitoring for the rest of an offloaded task) and the UE's measured CPU cycles; totals
+in mJ only with --unit-mw and --nj-per-cycle (no defaults: they need a cited source).
 Task-time statistics leave out the warm-up tasks; per-task CPU, cycles and energy divide the
 whole batch (warm-up included) by its number of tasks, since the counters cover the batch.
 
@@ -36,7 +44,8 @@ them). A run is left out when:
     concurrent   its batch overlaps a batch of another study (two studies on the testbed at
                  once share the UE, its CPU and the servers); every offload_studyA_* folder
                  next to the given ones is checked, not only those given
-    queue        tasks waited at the server (median queue > 5 ms): another client used it
+    queue        tasks waited at the server (median queue > 5 ms) with no contention set:
+                 another client used it
     outlier      its median task time is off by more than x1.5 from the median of the other
                  repetitions of its configuration (needs 3 or more runs)
 Within a valid run, tasks that needed a retry are left out of the task-time statistics.
@@ -54,7 +63,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-DEFAULT = {"kind": "sha", "work": 24.0, "payload": 100000, "ue_cpus": 0.63, "netem_ms": 5.0}
+DEFAULT = {"kind": "sha", "work": 24.0, "payload": 100000, "ue_cpus": 0.63, "netem_ms": 5.0, "contention": 0.0}
 PLACEMENTS = ("ue", "edge", "co")
 LABEL = {"ue": "UE (local)", "edge": "edge (URLLC)", "co": "centraloffice (eMBB)"}
 COLOR = {"ue": "#2a6f97", "edge": "#2a9d8f", "co": "#e76f51"}
@@ -211,10 +220,15 @@ def analyse_run(d):
     pb_e, pw_e, ex_e = extra_energy(d / "edge", te0, te1)
     if not (t1 - t0 >= MIN_BATCH_S):                                    # too short for 10 Hz RAPL
         ex_co = ex_e = math.nan
+    if fnum(meta.get("contention"), 0.0) > 0:                          # RAPL would count the busy loops too
+        ex_co = ex_e = math.nan
     r = {
         "run": d.name, "rep": meta.get("rep"), "placement": pl, "kind": meta.get("kind"),
         "work": fnum(meta.get("work")), "payload": fnum(meta.get("payload")), "model": meta.get("model"),
         "ue_cpus": fnum(meta.get("ue_cpus")), "netem_ms": fnum(meta.get("netem_ms")),
+        "contention": fnum(meta.get("contention"), 0.0),
+        # before 14 Dec the driver ran 0 ms as "netem off" (no qdisc), afterwards as netem with no delay
+        "netem_qdisc": meta.get("netem_qdisc") or ("off" if fnum(meta.get("netem_ms")) == 0 else "on"),
         "serving_cuup": meta.get("serving_cuup"), "payload_b": fnum(ok[0]["payload_b"]) if ok else math.nan,
         "n": len(meas), "ok": len(ok), "retries": sum(int(fnum(r.get("retries"), 0)) for r in meas),
         "retried_tasks": sum(1 for r in meas if fnum(r.get("retries"), 0) > 0), "t0": t0, "t1": t1,
@@ -235,8 +249,9 @@ def analyse_run(d):
     return r
 
 
-CFG_KEYS = ("placement", "kind", "work", "payload", "model", "ue_cpus", "netem_ms")
-RUN_COLS = ["run", "valid", "excluded_because", "rep", "placement", "kind", "work", "payload", "model", "ue_cpus", "netem_ms", "serving_cuup",
+CFG_KEYS = ("placement", "kind", "work", "payload", "model", "ue_cpus", "netem_ms", "contention")
+RUN_COLS = ["run", "valid", "excluded_because", "rep", "placement", "kind", "work", "payload", "model", "ue_cpus", "netem_ms",
+            "contention", "netem_qdisc", "serving_cuup",
             "payload_b", "n", "ok", "retries", "t_total_med_ms", "t_total_p95_ms", "t_total_mean_ms", "t_net_med_ms",
             "t_compute_med_ms", "t_queue_med_ms", "ue_cpu_ms_per_task", "ue_throttled_periods", "ue_throttled_ms",
             "srv_cpu_ms_per_task", "ue_mcycles_per_task", "srv_mcycles_per_task", "co_base_w", "co_batch_w",
@@ -280,13 +295,22 @@ def validate(runs, studies, excludes=()):
         want = SERVING.get(r["placement"])
         if want and str(r["serving_cuup"]) not in (want, "", "None"):
             bad(r, "cu-up: served by %s, placement needs %s" % (r["serving_cuup"], want))
-        if r["t_queue_med_ms"] > 5:
+        if r["t_queue_med_ms"] > 5 and not r["contention"]:
             bad(r, "queue: median %.0f ms at the server (another client)" % r["t_queue_med_ms"])
         if not (math.isnan(r["t0"]) or math.isnan(r["t1"])):
             hits = [w[2] for sname, ws in others.items() if not name.startswith(sname + "/")
                     for w in ws if w[0] < r["t1"] and r["t0"] < w[1]]
             if hits:
                 bad(r, "concurrent: overlaps %s" % ", ".join(hits[:2]))
+    groups = defaultdict(list)
+    for r in runs:
+        if r["valid"]:
+            groups[tuple(r[k] for k in CFG_KEYS)].append(r)
+    for rs in groups.values():                   # 0 ms with and without the qdisc: keep "with"
+        if any(r["netem_qdisc"] == "on" for r in rs):
+            for r in rs:
+                if r["netem_qdisc"] == "off" and r["placement"] != "ue":
+                    bad(r, "netem-off: 0 ms without the netem qdisc (~4-5 ms less); runs with it exist")
     groups = defaultdict(list)
     for r in runs:
         if r["valid"]:
@@ -344,8 +368,8 @@ def write_csv(path, rows, cols):
             w.writerow([fmt(r.get(c), 4) if isinstance(r.get(c), float) else r.get(c, "") for c in cols])
 
 
-def write_md(path, study, cfgs, dropped=()):
-    head = ["placement", "kind", "work MiB", "payload B", "model", "UE cpus", "netem ms", "tasks", "fail",
+def write_md(path, study, cfgs, dropped=(), drv=(), energy_note=""):
+    head = ["placement", "kind", "work MiB", "payload B", "model", "UE cpus", "netem ms", "contention", "tasks", "fail",
             "total ms (median)", "p95", "net", "compute", "queue", "UE CPU ms/task", "server CPU ms/task",
             "centraloffice extra J/task", "edge extra J/task", "CU-UP"]
     lines = ["# Study A: %s" % study, "",
@@ -356,7 +380,7 @@ def write_md(path, study, cfgs, dropped=()):
     for c in cfgs:
         lines.append("| " + " | ".join([
             LABEL.get(c["placement"], c["placement"]), c["kind"], fmt(c["work"]), "%d" % c["payload"] if c["kind"] == "sha" else "",
-            c["model"] if c["model"] not in ("-", None) else "", fmt(c["ue_cpus"], 2), fmt(c["netem_ms"], 0),
+            c["model"] if c["model"] not in ("-", None) else "", fmt(c["ue_cpus"], 2), fmt(c["netem_ms"], 0), fmt(c["contention"], 0),
             str(c["tasks"]), str(c["failed"]), fmt(c["t_total_med_ms"]), fmt(c["t_total_p95_ms"]), fmt(c["t_net_med_ms"]),
             fmt(c["t_compute_med_ms"]), fmt(c["t_queue_med_ms"]), fmt(c["ue_cpu_ms_per_task"]),
             fmt(c["srv_cpu_ms_per_task"]), fmt(c["co_extra_j_per_task"], 2), fmt(c["edge_extra_j_per_task"], 2),
@@ -365,6 +389,27 @@ def write_md(path, study, cfgs, dropped=()):
     lines += ["", "Valid runs per configuration: %d to %d. Fewer than 3: %s." % (
         min(c["runs"] for c in cfgs), max(c["runs"] for c in cfgs),
         "none" if not few else ", ".join(few) if len(few) <= 10 else "%d of %d configurations" % (len(few), len(cfgs)))]
+    if drv:
+        lines += ["", "## Crossovers and break-even distances", "",
+                  "Interpolated between the measured levels (log scale for work and payload); medians of the task time.", "",
+                  "| what | placement | payload B | value | unit | levels | note |", "|---|---|---|---|---|---|---|"]
+        lines += ["| %s | %s | %s | %s | %s | %s | %s |" % (d["what"], d["placement"], fmt(d["payload_b"], 0),
+                  "" if d["value"] is None else ("%d" % round(d["value"]) if d["unit"] == "bytes" else "%.3g" % d["value"]),
+                  d["unit"], d["levels"], d["note"]) for d in drv]
+    if energy_note:
+        lines += ["", "## UE energy model (3GPP TR 38.840 units)", "", energy_note, "",
+                  "| placement | kind | work MiB | payload B | model | UE Mcycles/task | uplink s | radio units·s (0 dBm) | radio units·s (23 dBm) |"
+                  + (" UE mJ (0 dBm) | UE mJ (23 dBm) |" if "ue_energy_mj" in cfgs[0] else ""),
+                  "|---|---|---|---|---|---|---|---|---|" + ("---|---|" if "ue_energy_mj" in cfgs[0] else "")]
+        for c in cfgs:
+            if c["contention"] or not math.isclose(c["netem_ms"], DEFAULT["netem_ms"]) or not math.isclose(c["ue_cpus"], DEFAULT["ue_cpus"]):
+                continue
+            row = [LABEL.get(c["placement"], c["placement"]), c["kind"], fmt(c["work"]),
+                   "%d" % c["payload"] if c["kind"] == "sha" else "", c["model"] if c["model"] not in ("-", None) else "",
+                   fmt(c["ue_mcycles_per_task"]), fmt(c["ue_ul_s"], 3), fmt(c["ue_radio_units_s"]), fmt(c["ue_radio_units_s_23dbm"])]
+            if "ue_energy_mj" in c:
+                row += [fmt(c["ue_energy_mj"], 2), fmt(c["ue_energy_mj_23dbm"], 2)]
+            lines.append("| " + " | ".join(row) + " |")
     if dropped:
         lines += ["", "## Runs left out (%d)" % len(dropped), "", "| run | reason |", "|---|---|"]
         lines += ["| %s | %s |" % (r["_id"], r["excluded_because"]) for r in dropped]
@@ -374,7 +419,117 @@ def write_md(path, study, cfgs, dropped=()):
 def cfg_name(c):
     if c["kind"] == "yolo":
         return "%s %s" % (c["placement"], c["model"])
-    return "%s sha %g MiB %d B UE %.2f %g ms" % (c["placement"], c["work"], c["payload"], c["ue_cpus"], c["netem_ms"])
+    return "%s sha %g MiB %d B UE %.2f %g ms%s" % (c["placement"], c["work"], c["payload"], c["ue_cpus"], c["netem_ms"],
+                                                    " contention %d" % c["contention"] if c["contention"] else "")
+
+
+
+# ----------------------------------------------------------------------------- derived results
+# UE power model, 3GPP TR 38.840 (FR1, Table 8.1.1-1), in its relative power units (deep sleep
+# = 1): PDCCH-only monitoring 100, uplink 250 at 0 dBm / 700 at 23 dBm. The TR gives no watts;
+# --unit-mw sets the watts of one unit and --nj-per-cycle the UE CPU's energy per cycle, and
+# only then is a total in mJ written. Check the unit values against the TR before citing them.
+TR_PDCCH, TR_UL_0DBM, TR_UL_23DBM = 100.0, 250.0, 700.0
+
+
+def ue_energy(cfgs, ul_mbps, unit_mw, nj_cycle):
+    """per configuration: the UE's radio energy (TR 38.840 units x s) and, if both
+    calibrations are given, the UE's total energy per task (mJ): CPU cycles + radio.
+    Offloaded: uplink for payload / ul_mbps, PDCCH monitoring for the rest of the task.
+    Local: the radio is not used (no extra radio energy)."""
+    for c in cfgs:
+        t = c["t_total_med_ms"] / 1e3
+        if c["placement"] == "ue":
+            t_ul = 0.0
+            c["ue_radio_units_s"] = 0.0
+            c["ue_radio_units_s_23dbm"] = 0.0
+        else:
+            bits = 8 * (c["payload_b"] if not math.isnan(c["payload_b"]) else 0)
+            t_ul = min(bits / (ul_mbps * 1e6), t)
+            c["ue_radio_units_s"] = TR_UL_0DBM * t_ul + TR_PDCCH * (t - t_ul)
+            c["ue_radio_units_s_23dbm"] = TR_UL_23DBM * t_ul + TR_PDCCH * (t - t_ul)
+        c["ue_ul_s"] = t_ul
+        if unit_mw and nj_cycle:
+            c["ue_energy_mj"] = c["ue_mcycles_per_task"] * 1e6 * nj_cycle * 1e-6 + c["ue_radio_units_s"] * unit_mw
+            c["ue_energy_mj_23dbm"] = c["ue_mcycles_per_task"] * 1e6 * nj_cycle * 1e-6 + c["ue_radio_units_s_23dbm"] * unit_mw
+
+
+def _get(cfgs, **kw):
+    for c in cfgs:
+        if all((c[k] == v) if isinstance(v, str) else math.isclose(fnum(c[k]), v, rel_tol=1e-6) for k, v in kw.items()):
+            return c
+    return None
+
+
+def _cross(xs, d, logx=True):
+    """first x where d changes sign between neighbours (linear in log x), else None"""
+    for (x0, d0), (x1, d1) in zip(zip(xs, d), list(zip(xs, d))[1:]):
+        if d0 == 0:
+            return x0
+        if d0 * d1 < 0:
+            f = d0 / (d0 - d1)
+            if logx:
+                return math.exp(math.log(x0) + f * (math.log(x1) - math.log(x0)))
+            return x0 + f * (x1 - x0)
+    return None
+
+
+def derived(cfgs):
+    """crossovers and break-even distances: rows for crossover.csv"""
+    rows = []
+    base = dict(ue_cpus=DEFAULT["ue_cpus"], contention=0.0, kind="sha")
+    ue_w = {c["work"]: c["t_total_med_ms"] for c in cfgs if c["placement"] == "ue" and c["kind"] == "sha"
+            and math.isclose(c["ue_cpus"], DEFAULT["ue_cpus"]) and math.isclose(c["payload"], DEFAULT["payload"])}
+    # work at which offloading starts to pay, per server and payload (5 ms)
+    for p in ("edge", "co"):
+        for b in sorted({c["payload"] for c in cfgs if c["placement"] == p and c["kind"] == "sha"}):
+            ws = sorted(w for w in ue_w if _get(cfgs, placement=p, work=w, payload=b, netem_ms=DEFAULT["netem_ms"], **base))
+            if len(ws) < 2:
+                continue
+            d = [_get(cfgs, placement=p, work=w, payload=b, netem_ms=DEFAULT["netem_ms"], **base)["t_total_med_ms"] - ue_w[w] for w in ws]
+            x = _cross(ws, d)
+            rows.append({"what": "work crossover", "placement": p, "payload_b": b, "netem_ms": DEFAULT["netem_ms"],
+                         "value": x, "unit": "MiB", "levels": " ".join("%g" % w for w in ws),
+                         "note": ("offloading faster above it" if x else
+                                  ("offloading faster at every level" if all(v < 0 for v in d) else "local faster at every level"))})
+    # payload at which offloading stops paying, at the default work
+    t_ue = ue_w.get(DEFAULT["work"])
+    if t_ue:
+        for p in ("edge", "co"):
+            bs = sorted(c["payload"] for c in cfgs if c["placement"] == p and c["kind"] == "sha"
+                        and is_default(c, "payload"))
+            if len(bs) < 2:
+                continue
+            d = [_get(cfgs, placement=p, work=DEFAULT["work"], payload=b, netem_ms=DEFAULT["netem_ms"], **base)["t_total_med_ms"] - t_ue for b in bs]
+            x = _cross(bs, d)
+            rows.append({"what": "payload crossover", "placement": p, "payload_b": "", "netem_ms": DEFAULT["netem_ms"],
+                         "value": x, "unit": "bytes", "levels": " ".join("%d" % b for b in bs),
+                         "note": "offloading faster below it" if x else ("offloading faster at every level" if all(v < 0 for v in d)
+                                                                         else "local faster at every level")})
+    # how far the centraloffice can be: linear fit of its time against distance, per work
+    for w in sorted({c["work"] for c in cfgs if c["placement"] == "co" and c["kind"] == "sha"}):
+        pts = sorted((c["netem_ms"], c["t_total_med_ms"]) for c in cfgs if c["placement"] == "co" and c["kind"] == "sha"
+                     and is_default(c, "netem_ms", "work") and math.isclose(c["work"], w))
+        if len(pts) < 3:
+            continue
+        xs, ys = [x for x, _ in pts], [y for _, y in pts]
+        mx, my = st.mean(xs), st.mean(ys)
+        k = sum((x - mx) * (y - my) for x, y in pts) / sum((x - mx) ** 2 for x in xs)
+        a0 = my - k * mx
+        rows.append({"what": "distance slope", "placement": "co", "payload_b": DEFAULT["payload"], "netem_ms": "",
+                     "value": k, "unit": "ms per ms one way", "levels": " ".join("%g" % x for x in xs),
+                     "note": "work %g MiB; intercept %.1f ms" % (w, a0)})
+        for ref in ("ue", "edge"):
+            rc = (ue_w.get(w) and {"t_total_med_ms": ue_w[w]}) if ref == "ue" else \
+                _get(cfgs, placement="edge", work=w, payload=DEFAULT["payload"], netem_ms=DEFAULT["netem_ms"], **base)
+            if not rc or k <= 0:
+                continue
+            dstar = (rc["t_total_med_ms"] - a0) / k
+            rows.append({"what": "co break-even vs " + ref, "placement": "co", "payload_b": DEFAULT["payload"], "netem_ms": "",
+                         "value": dstar, "unit": "ms one way", "levels": " ".join("%g" % x for x in xs),
+                         "note": "work %g MiB: the centraloffice is faster than %s below this distance%s" % (
+                             w, "local" if ref == "ue" else "the edge", " (never: negative)" if dstar < 0 else "")})
+    return rows
 
 
 # ----------------------------------------------------------------------------- figures
@@ -409,7 +564,8 @@ def figures(cfgs, out):
         for p in PLACEMENTS:
             if only and p not in only:
                 continue
-            pts = sorted((c[var], c) for c in cfgs if c["placement"] == p and c["kind"] == "sha" and is_default(c, var))
+            pts = sorted(((c[var], c) for c in cfgs if c["placement"] == p and c["kind"] == "sha" and is_default(c, var)),
+                         key=lambda t: t[0])
             if len(pts) < 2:
                 continue
             x = [v for v, _ in pts]
@@ -441,9 +597,76 @@ def figures(cfgs, out):
     sweep("work", "work per task (MiB hashed; 4 ms/MiB on a full core)", "01_time_vs_work", logx=True, logy=True)
     sweep("payload", "payload per task (bytes)", "02_time_vs_payload", logx=True, logy=True)
     sweep("ue_cpus", "UE CPU quota (cores; 0.63 = 1.2 of 1.9 GHz)", "03_time_vs_ue_cpu", only=("ue",), flat=("edge", "co"))
-    sweep("netem_ms", "centraloffice distance (ms one way)", "04_time_vs_distance", only=("co",), flat=("edge", "ue"))
+    works = sorted({c["work"] for c in cfgs if c["placement"] == "co" and c["kind"] == "sha"
+                    and sum(1 for o in cfgs if o["placement"] == "co" and o["kind"] == "sha"
+                            and is_default(o, "netem_ms", "work") and math.isclose(o["work"], c["work"])) >= 2})
+    if works:
+        fig, axs = plt.subplots(1, len(works), figsize=(4.0 * len(works), 3.3), squeeze=False)
+        for ax, w in zip(axs[0], works):
+            pts = sorted(((c["netem_ms"], c) for c in cfgs if c["placement"] == "co" and c["kind"] == "sha"
+                          and is_default(c, "netem_ms", "work") and math.isclose(c["work"], w)), key=lambda t: t[0])
+            ax.errorbar([x for x, _ in pts], [c["t_total_med_ms"] for _, c in pts],
+                        yerr=[[c["t_total_med_ms"] - c["t_total_p25_ms"] for _, c in pts],
+                              [c["t_total_p75_ms"] - c["t_total_med_ms"] for _, c in pts]],
+                        marker="o", ms=4, capsize=2, color=COLOR["co"], label=LABEL["co"])
+            for p in ("edge", "ue"):
+                ref = next((c for c in cfgs if c["placement"] == p and c["kind"] == "sha" and is_default(c, "work")
+                            and math.isclose(c["work"], w)), None)
+                if ref:
+                    v = ref["t_total_med_ms"]
+                    ax.axhline(v, ls="--", lw=1, color=COLOR[p], label=LABEL[p])
+                    lo_, hi_ = ax.get_ylim()
+                    ax.set_ylim(min(lo_, v * 0.97), max(hi_, v * 1.03))
+            ax.set_title("%g MiB" % w, fontsize=9)
+            ax.set_xlabel("centraloffice distance (ms one way)")
+        axs[0][0].set_ylabel("task time, median (ms)")
+        axs[0][0].legend(fontsize=7)
+        save(fig, "04_time_vs_distance")
 
-    ycfg = [c for c in cfgs if c["kind"] == "yolo" and math.isclose(c["ue_cpus"], DEFAULT["ue_cpus"])]
+    # 07: crossover in work, at each payload the servers were run with at more than 2 work levels
+    pays = sorted({c["payload"] for c in cfgs if c["placement"] in ("edge", "co") and c["kind"] == "sha"
+                   and sum(1 for o in cfgs if o["placement"] == c["placement"] and o["kind"] == "sha" and is_default(o, "work", "payload")
+                           and math.isclose(o["payload"], c["payload"])) > 2})
+    if pays:
+        fig, axs = plt.subplots(1, len(pays), figsize=(4.2 * len(pays), 3.4), squeeze=False, sharey=True)
+        for ax, b in zip(axs[0], pays):
+            for p in PLACEMENTS:
+                bb = DEFAULT["payload"] if p == "ue" else b          # local: the payload is not sent
+                pts = sorted(((c["work"], c) for c in cfgs if c["placement"] == p and c["kind"] == "sha"
+                              and is_default(c, "work", "payload") and math.isclose(c["payload"], bb)), key=lambda t: t[0])
+                if len(pts) >= 2:
+                    ax.plot([x for x, _ in pts], [c["t_total_med_ms"] for _, c in pts], marker="o", ms=4,
+                            color=COLOR[p], label=LABEL[p])
+            ax.set_xscale("log"); ax.set_yscale("log")
+            ax.set_title("payload %s" % ("%g kB" % (b / 1e3) if b < 1e6 else "%g MB" % (b / 1e6)), fontsize=9)
+            ax.set_xlabel("work per task (MiB)")
+        axs[0][0].set_ylabel("task time, median (ms)")
+        axs[0][0].legend(fontsize=7)
+        save(fig, "07_crossover_work")
+
+    # 08: server contention
+    cc = [c for c in cfgs if c["placement"] in ("edge", "co") and (c["kind"] == "yolo" or is_default(c, "contention"))
+          and math.isclose(c["ue_cpus"], DEFAULT["ue_cpus"]) and math.isclose(c["netem_ms"], DEFAULT["netem_ms"])]
+    levels = sorted({c["contention"] for c in cc})
+    if len(levels) > 1:
+        groups = [(p, k, m) for p in ("edge", "co") for k, m in (("sha", "-"), ("yolo", "yolox_tiny"))]
+        groups = [g for g in groups if any(c["placement"] == g[0] and c["kind"] == g[1] and (g[1] == "sha" or c["model"] == g[2]) for c in cc)]
+        fig, ax = plt.subplots(figsize=(5.6, 3.4))
+        w = 0.8 / len(levels)
+        for i, lv in enumerate(levels):
+            ys = []
+            for p, k, m in groups:
+                c = next((c for c in cc if c["placement"] == p and c["kind"] == k and (k == "sha" or c["model"] == m)
+                          and c["contention"] == lv), None)
+                ys.append(c["t_total_med_ms"] if c else math.nan)
+            ax.bar([j + (i - (len(levels) - 1) / 2) * w for j in range(len(groups))], ys, w,
+                   color=["#adb5bd", "#f4a261", "#e63946", "#6d597a"][i % 4], label="%d busy loop%s" % (lv, "" if lv == 1 else "s"))
+        ax.set_xticks(range(len(groups)), ["%s\n%s" % (LABEL[p].split(" ")[0], "sha 24 MiB" if k == "sha" else "YOLOX-tiny") for p, k, _ in groups])
+        ax.set_ylabel("task time, median (ms)")
+        ax.legend(fontsize=8, title="server contention", title_fontsize=8)
+        save(fig, "08_contention")
+
+    ycfg = [c for c in cfgs if c["kind"] == "yolo" and math.isclose(c["ue_cpus"], DEFAULT["ue_cpus"]) and not c["contention"]]
     models = sorted({c["model"] for c in ycfg}, key=lambda m: ("nano", "tiny", "s").index(m.split("_")[-1]) if m.split("_")[-1] in ("nano", "tiny", "s") else 9)
     if ycfg:
         fig, ax = plt.subplots(figsize=(5.2, 3.4))
@@ -492,6 +715,9 @@ def main():
     ap.add_argument("--out", default="")
     ap.add_argument("--no-plots", action="store_true")
     ap.add_argument("--keep-all", action="store_true", help="no validity checks: every run counts")
+    ap.add_argument("--ul-mbps", type=float, default=18.0, help="UE uplink rate for the energy model (step 0: 17-19)")
+    ap.add_argument("--unit-mw", type=float, default=0.0, help="mW of one TR 38.840 power unit (no default: give its source)")
+    ap.add_argument("--nj-per-cycle", type=float, default=0.0, help="UE CPU energy per cycle in nJ (no default: give its source)")
     ap.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
                     help="leave out runs whose <study>/<run> matches this glob (repeatable)")
     a = ap.parse_args()
@@ -541,9 +767,18 @@ def main():
         write_csv(out / "runs.csv", runs, RUN_COLS)
         return 1
     cfgs = aggregate(good)
+    ue_energy(cfgs, a.ul_mbps, a.unit_mw, a.nj_per_cycle)
+    drv = derived(cfgs)
+    note = ("Offloaded: uplink at %g Mbit/s for the payload (%g units at 0 dBm, %g at 23 dBm), PDCCH monitoring "
+            "(%g units) for the rest of the task time; local: no radio. Units are relative to deep sleep (1). "
+            % (a.ul_mbps, TR_UL_0DBM, TR_UL_23DBM, TR_PDCCH)
+            + ("Totals use %g mW per unit and %g nJ per UE CPU cycle." % (a.unit_mw, a.nj_per_cycle) if a.unit_mw and a.nj_per_cycle
+               else "No totals: give --unit-mw and --nj-per-cycle (with their source) to add the UE energy in mJ."))
     write_csv(out / "runs.csv", runs, RUN_COLS)
     write_csv(out / "configs.csv", cfgs, list(cfgs[0].keys()))
-    write_md(out / "summary.md", " + ".join(p.name for p in studies), cfgs, [r for r in runs if not r["valid"]])
+    if drv:
+        write_csv(out / "crossover.csv", drv, ["what", "placement", "payload_b", "netem_ms", "value", "unit", "levels", "note"])
+    write_md(out / "summary.md", " + ".join(p.name for p in studies), cfgs, [r for r in runs if not r["valid"]], drv, note)
     figs = [] if a.no_plots else figures(cfgs, out)
     print((out / "summary.md").read_text())
     print("%d runs (%d left out), %d configurations, %d figures, in %s"

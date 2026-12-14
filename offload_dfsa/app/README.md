@@ -65,6 +65,22 @@ The driver is `study-a.sh`, sourced by `testbed-ctl.sh offload`. Options: `--n` 
 
 Only one experiment or deploy runs at a time: `testbed-ctl.sh` takes a lock (`logs/.testbed-ctl.lock`), and a second `offload`, `campaign`, `run` or `up` started meanwhile stops at once and says what is running.
 
+**Further presets** (to run after `oat`; the analysis pools them):
+- `grid`: centraloffice × work 2.4 / 24 / 240 MiB × distance 0 / 2 / 5 / 10 / 20 / 50 ms (18). The edge and the UE do not depend on the distance; their `oat` runs are the reference.
+- `cross`: the offloading crossover (21). UE at work 6 / 12 / 48 MiB; edge and centraloffice at work 6 / 12 / 48 MiB with 1 kB and 100 kB, and payload 10 / 30 / 300 kB at 24 MiB.
+- `cont`: server contention (8). Edge and centraloffice, sha default and YOLOX-tiny, with 1 and 2 busy loops on the server's CPU. They run in a separate container, `sa_hog`, so the server's cgroup counters stay its own. The energy columns are left empty for these runs, because RAPL counts the loops too.
+- `extra`: the three together (47 configurations, about 1.5 h with 3 repetitions).
+
+Since 14 Dec, 0 ms is netem with no delay rather than netem off, because the qdisc alone adds 4–5 ms. Earlier 0 ms runs are left out once runs with the qdisc exist.
+
+The analysis also writes `crossover.csv`:
+- the work at which offloading starts to pay, per server and payload;
+- the payload at which it stops paying;
+- the centraloffice's time against distance, as a slope;
+- the distance at which the centraloffice stops beating local or the edge.
+
+`summary.md` gets a UE energy section in 3GPP TR 38.840 relative units: uplink (250 at 0 dBm, 700 at 23 dBm) for the payload, PDCCH monitoring (100) for the rest of an offloaded task, plus the UE's measured cycles. Totals in mJ only with `--unit-mw` and `--nj-per-cycle`, taken from a cited source.
+
 **Configurations (preset `oat`).** One factor at a time around the default: sha, 24 MiB (~100 ms on a full core), 100 kB payload, UE quota 0.63, 5 ms distance.
 - **work** 2.4 / 24 / 240 MiB and **payload** 1 kB / 100 kB / 1 MB, on every placement;
 - **UE quota** 0.32 / 0.63 / 1.0, on the UE placement only;

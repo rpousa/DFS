@@ -1,5 +1,5 @@
 # study-a.sh - offload_dfsa Study A driver (static placement), sourced by testbed-ctl.sh:
-#   ./testbed-ctl.sh offload [--preset oat|quick] [--n N] [--reps R] [--seed S] [--only co,edge,ue]
+#   ./testbed-ctl.sh offload [--preset oat|grid|cross|cont|extra|quick] [--n N] [--reps R] [--seed S] [--only co,edge,ue]
 #   bash testbed.sh --detach offload ...   (from the PC: keeps running if the PC's ssh drops;
 #                                           the results are copied back when it ends)
 # The centraloffice and the edge must have this version: ./testbed-ctl.sh pull.
@@ -7,7 +7,9 @@
 # Each configuration: placement (ue | co | edge), kind (sha | yolo), work (MiB for sha),
 # payload (bytes for sha; yolo sends a 640x480 JPEG frame), model (yolo), the UE's CPU
 # quota (ue_app --cpus; 0.63 = 1 core at 1.2 of 1.9 GHz, 0.32 = half of that) and the
-# centraloffice distance (netem, ms one way, both hosts).
+# centraloffice distance (netem, ms one way, both hosts) and the server contention (0, or
+# that many busy-loop processes on the server's CPU, in a separate container sa_hog, so
+# the server gets 1/(1+N) of its core and its own cgroup counters stay clean).
 #   preset oat (default): one factor at a time around the default
 #       sha, 24 MiB (~100 ms on a full core), 100 kB, UE 0.63, 5 ms
 #     work 2.4 / 24 / 240 MiB and payload 1 kB / 100 kB / 1 MB: every placement
@@ -15,6 +17,13 @@
 #     distance 0 / 2 / 5 / 10 ms: the centraloffice placement (the edge's path does not
 #       cross it once the UE is on cuup_e; the UE placement has no network)
 #     YOLOX nano / tiny / s on a 640x480 frame: every placement
+#   preset grid: centraloffice x work 2.4 / 24 / 240 MiB x distance 0 / 2 / 5 / 10 / 20 / 50 ms
+#     (the edge and the UE do not depend on the distance: their oat runs are the reference)
+#   preset cross: the offloading crossover. UE: work 6 / 12 / 48 MiB. Edge and
+#     centraloffice: work 6 / 12 / 48 MiB at 1 kB and at 100 kB, and payload 10 / 30 /
+#     300 kB at 24 MiB
+#   preset cont: edge and centraloffice, sha default and YOLOX-tiny, contention 1 and 2
+#   preset extra: grid + cross + cont in one study (~47 configurations)
 #   preset quick: default sha and YOLOX-tiny, every placement (a check of the chain)
 # Before each run the UE is put on the CU-UP of its placement (co: cuup_co 3585, edge:
 # cuup_e 3586), so the edge placement is really near: with the CU-CP's telnet command
@@ -31,22 +40,47 @@
 
 SA_W=24; SA_B=100000; SA_Q=0.63; SA_D=5      # the default configuration
 
-sa_plan() {       # one configuration per line: placement kind work payload model ue_cpus netem
-  local p w b q d m
+sa_plan() {       # one configuration per line: placement kind work payload model ue_cpus netem contention
+  local p w b q d m c
   case $1 in
     quick)
-      for p in ue co edge; do echo "$p sha $SA_W $SA_B - $SA_Q $SA_D"; echo "$p yolo 0 0 yolox_tiny $SA_Q $SA_D"; done ;;
+      for p in ue co edge; do echo "$p sha $SA_W $SA_B - $SA_Q $SA_D 0"; echo "$p yolo 0 0 yolox_tiny $SA_Q $SA_D 0"; done ;;
     oat)
       { for p in ue co edge; do
-          for w in 2.4 24 240; do echo "$p sha $w $SA_B - $SA_Q $SA_D"; done
-          for b in 1000 100000 1000000; do echo "$p sha $SA_W $b - $SA_Q $SA_D"; done
-          for m in yolox_nano yolox_tiny yolox_s; do echo "$p yolo 0 0 $m $SA_Q $SA_D"; done
+          for w in 2.4 24 240; do echo "$p sha $w $SA_B - $SA_Q $SA_D 0"; done
+          for b in 1000 100000 1000000; do echo "$p sha $SA_W $b - $SA_Q $SA_D 0"; done
+          for m in yolox_nano yolox_tiny yolox_s; do echo "$p yolo 0 0 $m $SA_Q $SA_D 0"; done
         done
-        for q in 0.32 0.63 1.0; do echo "ue sha $SA_W $SA_B - $q $SA_D"; done
-        for d in 0 2 5 10; do echo "co sha $SA_W $SA_B - $SA_Q $d"; done
+        for q in 0.32 0.63 1.0; do echo "ue sha $SA_W $SA_B - $q $SA_D 0"; done
+        for d in 0 2 5 10; do echo "co sha $SA_W $SA_B - $SA_Q $d 0"; done
       } | awk '!seen[$0]++' ;;
-    *) say "unknown preset $1 (oat, quick)"; return 1 ;;
+    grid)
+      for w in 2.4 24 240; do for d in 0 2 5 10 20 50; do echo "co sha $w $SA_B - $SA_Q $d 0"; done; done ;;
+    cross)
+      for w in 6 12 48; do echo "ue sha $w $SA_B - $SA_Q $SA_D 0"; done
+      for p in edge co; do
+        for w in 6 12 48; do for b in 1000 100000; do echo "$p sha $w $b - $SA_Q $SA_D 0"; done; done
+        for b in 10000 30000 300000; do echo "$p sha $SA_W $b - $SA_Q $SA_D 0"; done
+      done ;;
+    cont)
+      for p in edge co; do for c in 1 2; do
+        echo "$p sha $SA_W $SA_B - $SA_Q $SA_D $c"; echo "$p yolo 0 0 yolox_tiny $SA_Q $SA_D $c"
+      done; done ;;
+    extra)
+      { sa_plan grid; sa_plan cross; sa_plan cont; } | awk '!seen[$0]++' ;;
+    *) say "unknown preset $1 (oat, grid, cross, cont, extra, quick)"; return 1 ;;
   esac
+}
+
+sa_hog() {        # sa_hog HOST SERVER N: N busy loops on SERVER's CPUs (0 = none); sa_hog HOST - 0 stops
+  local h=$1 ct=$2 n=$3
+  R "$h" "docker rm -f sa_hog >/dev/null 2>&1; true"
+  [ "$n" = 0 ] && return 0
+  # a separate container on the same cpuset: the server's cgroup counters stay its own;
+  # it ends by itself after 15 min if the driver dies
+  R "$h" "docker run -d --rm --name sa_hog --network none --cpuset-cpus \$(docker inspect -f '{{.HostConfig.CpusetCpus}}' $ct) \
+    --entrypoint sh \$(docker inspect -f '{{.Config.Image}}' $ct) -c 'i=0; while [ \$i -lt $n ]; do (while :; do :; done) & i=\$((i+1)); done; sleep 900; kill 0' >/dev/null" \
+    || { say "sa_hog: could not start $n busy loops next to $ct on $h"; return 1; }
 }
 
 SA_CUCP=${SA_CUCP:-192.168.71.140}     # the CU-CP's telnet server (core_net), port 9090
@@ -131,11 +165,11 @@ sa_ue_ok() {      # eMBB and URLLC pass; otherwise recreate the UE once
   say "UE still without traffic: $s"; return 1
 }
 
-sa_run() {        # one configuration: rep placement kind work payload model ue_cpus netem
-  local rep=$1 pl=$2 kind=$3 work=$4 pay=$5 model=$6 q=$7 d=$8
-  local run dir srv tag oco oed sv t0 t1 args rc
+sa_run() {        # one configuration: rep placement kind work payload model ue_cpus netem contention
+  local rep=$1 pl=$2 kind=$3 work=$4 pay=$5 model=$6 q=$7 d=$8 c=${9:-0}
+  local run dir srv tag oco oed sv t0 t1 args rc hh=""
   SA_IDX=$((SA_IDX + 1))
-  run=$(printf '%03d_%s_%s' "$SA_IDX" "$pl" "$kind"); [ "$model" != - ] && run=${run}_${model#yolox_}
+  run=$(printf '%03d_%s_%s' "$SA_IDX" "$pl" "$kind"); [ "$model" != - ] && run=${run}_${model#yolox_}; [ "$c" != 0 ] && run=${run}_c$c
   dir=$RES/$SA_STUDY/$run
   sa_ue_ok || { say "$run: skipped (no UE traffic)"; echo "$run skipped no-ue" | R "$CO" "cat >> $RES/$SA_STUDY/runs.txt"; return 2; }
   case $pl in
@@ -154,7 +188,9 @@ sa_run() {        # one configuration: rep placement kind work payload model ue_
   sv=$(cucp_serving); oco=$(offset "$CO"); oed=$(offset "$EDGE")
   R "$CO" "mkdir -p $dir"
   tag=sa$(date +%H%M%S)_$SA_IDX
-  R "$CO" "bash app/measure.sh start ${tag}_co ue_app app_co"; R "$EDGE" "bash app/measure.sh start ${tag}_edge app_e"
+  case $pl in co) hh=$CO; sa_hog "$CO" app_co "$c" || return 1 ;; edge) hh=$EDGE; sa_hog "$EDGE" app_e "$c" || return 1 ;; esac
+  local hog_co="" hog_e=""; [ "$c" != 0 ] && case $pl in co) hog_co=sa_hog ;; edge) hog_e=sa_hog ;; esac
+  R "$CO" "bash app/measure.sh start ${tag}_co ue_app app_co $hog_co"; R "$EDGE" "bash app/measure.sh start ${tag}_edge app_e $hog_e"
   sleep 3                                     # baseline power and CPU before the batch
   t0=$(R "$CO" "date +%s.%N")
   R "$CO" "docker exec -u \$(id -u):\$(id -g) ue_app python3 /app/offload_bench.py client $srv --placement $pl $args --n $SA_N --warmup 3 --timeout 30 --out /results/$SA_STUDY/$run/tasks.csv --tag $run" 2>&1 \
@@ -163,15 +199,16 @@ sa_run() {        # one configuration: rep placement kind work payload model ue_
   sleep 1
   R "$CO" "bash app/measure.sh stop ${tag}_co $dir/co >/dev/null"
   R "$EDGE" "bash app/measure.sh stop ${tag}_edge -" | R "$CO" "mkdir -p $dir/edge && tar -C $dir/edge -xf -"
-  printf 'run=%s\nrep=%s\nplacement=%s\nkind=%s\nwork=%s\npayload=%s\nmodel=%s\nue_cpus=%s\nnetem_ms=%s\nn=%s\nwarmup=3\nserving_cuup=%s\noff_co=%s\noff_edge=%s\nt0=%s\nt1=%s\nrc=%s\n' \
-    "$run" "$rep" "$pl" "$kind" "$work" "$pay" "$model" "$q" "$d" "$SA_N" "${sv#* }" "$oco" "$oed" "$t0" "$t1" "$rc" | R "$CO" "cat > $dir/meta.env"
+  [ "$c" != 0 ] && [ -n "$hh" ] && sa_hog "$hh" - 0
+  printf 'run=%s\nrep=%s\nplacement=%s\nkind=%s\nwork=%s\npayload=%s\nmodel=%s\nue_cpus=%s\nnetem_ms=%s\ncontention=%s\nnetem_qdisc=on\nn=%s\nwarmup=3\nserving_cuup=%s\noff_co=%s\noff_edge=%s\nt0=%s\nt1=%s\nrc=%s\n' \
+    "$run" "$rep" "$pl" "$kind" "$work" "$pay" "$model" "$q" "$d" "$c" "$SA_N" "${sv#* }" "$oco" "$oed" "$t0" "$t1" "$rc" | R "$CO" "cat > $dir/meta.env"
   echo "$run done" | R "$CO" "cat >> $RES/$SA_STUDY/runs.txt"
 }
 
 sa_cleanup() {
   trap '' INT TERM HUP
   say "cleaning up: netem off, ue_app back to its quota"
-  local h; for h in "$CO" "$EDGE"; do R "$h" "bash ./netem.sh off; sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tbm_'; sudo -n pkill -INT -f '[p]erf stat -a -x, -e cycles,instructions --for-each-cgroup'; true" >/dev/null 2>&1; done
+  local h; for h in "$CO" "$EDGE"; do R "$h" "docker rm -f sa_hog >/dev/null 2>&1; bash ./netem.sh off; sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tbm_'; sudo -n pkill -INT -f '[p]erf stat -a -x, -e cycles,instructions --for-each-cgroup'; true" >/dev/null 2>&1; done
   R "$CO" "docker exec ue_0 pkill -f 'ping -i 0.05 -I oaitun_ue1'; [ -f testbed.env ] && . ./testbed.env; docker update --cpus \${UE_APP_CPUS:-1.0} ue_app >/dev/null 2>&1; true"
 }
 
