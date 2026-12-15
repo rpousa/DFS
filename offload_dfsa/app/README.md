@@ -68,10 +68,11 @@ Only one experiment or deploy runs at a time: `testbed-ctl.sh` takes a lock (`lo
 **Further presets** (to run after `oat`; the analysis pools them):
 - `grid`: centraloffice × work 2.4 / 24 / 240 MiB × distance 0 / 2 / 5 / 10 / 20 / 50 ms (18). The edge and the UE do not depend on the distance; their `oat` runs are the reference.
 - `cross`: the offloading crossover (21). UE at work 6 / 12 / 48 MiB; edge and centraloffice at work 6 / 12 / 48 MiB with 1 kB and 100 kB, and payload 10 / 30 / 300 kB at 24 MiB.
-- `cont`: server contention (8). Edge and centraloffice, sha default and YOLOX-tiny, with 1 and 2 busy loops on the server's CPU. They run in a separate container, `sa_hog`, so the server's cgroup counters stay its own. The energy columns are left empty for these runs, because RAPL counts the loops too.
+- `cont`: server contention (8). Edge and centraloffice, sha default and YOLOX-tiny, with 1 and 2 busy-loop containers (`sa_hog_1`, `sa_hog_2`) on the server's CPU, one loop each. The kernel shares a CPU between cgroups by weight, not by process count: the first `cont` run on 14 Dec put both loops in one container, and 2 then cost the same as 1. The server's own cgroup counters stay its own. The energy columns are left empty for these runs, because RAPL counts the loops too.
+- Presets can be combined: `--preset oat,cross --only ue`.
 - `extra`: the three together (47 configurations, about 1.5 h with 3 repetitions).
 
-Since 14 Dec, 0 ms is netem with no delay rather than netem off, because the qdisc alone adds 4–5 ms. Earlier 0 ms runs are left out once runs with the qdisc exist.
+Since 14 Dec, the UE's CPU budget is written to the cgroup's `cpu.max` with a 10 ms period. With docker's 100 ms period, a task needing less CPU than the period's budget (63 ms at 0.63) could run at full speed: 6 MiB took 24 ms, as on a full core. Older local runs are left out once 10 ms runs exist. Since 14 Dec, 0 ms is netem with no delay rather than netem off, because the qdisc alone adds 4–5 ms. Earlier 0 ms runs are left out once runs with the qdisc exist.
 
 The analysis also writes `crossover.csv`:
 - the work at which offloading starts to pay, per server and payload;

@@ -6,7 +6,7 @@
     python3 offload_results.py results/data/offload_studyA_<date> [more study folders] [--out DIR] [--no-plots]
 
 With no study folder (or a data folder holding offload_studyA_* folders), every finished
-study there (DONE written) of preset oat is taken; --with-quick adds the quick checks.
+study there (DONE written) is taken, except the preset-quick checks (--with-quick adds them).
 
 Reads every run folder (NNN_<placement>_<kind>[_model]/) written by app/study-a.sh:
     meta.env       configuration, serving CU-UP, netem, clock offsets, batch start/end
@@ -46,6 +46,9 @@ them). A run is left out when:
                  next to the given ones is checked, not only those given
     queue        tasks waited at the server (median queue > 5 ms) with no contention set:
                  another client used it
+    netem-off    0 ms without the netem qdisc, when runs with it exist
+    ue-period    a local (UE) run with the 100 ms quota period, when 10 ms runs exist
+    contention   N > 1 busy loops in one container (one competing cgroup, so really N = 1)
     outlier      its median task time is off by more than x1.5 from the median of the other
                  repetitions of its configuration (needs 3 or more runs)
 Within a valid run, tasks that needed a retry are left out of the task-time statistics.
@@ -227,6 +230,10 @@ def analyse_run(d):
         "work": fnum(meta.get("work")), "payload": fnum(meta.get("payload")), "model": meta.get("model"),
         "ue_cpus": fnum(meta.get("ue_cpus")), "netem_ms": fnum(meta.get("netem_ms")),
         "contention": fnum(meta.get("contention"), 0.0),
+        # before 14 Dec 18:00: all busy loops in one container (one competing cgroup), and the
+        # UE quota with docker's 100 ms period (short tasks could run unthrottled)
+        "hog_containers": fnum(meta.get("hog_containers"), 1.0 if fnum(meta.get("contention"), 0.0) else 0.0),
+        "ue_period_ms": fnum(meta.get("ue_cpu_period_us"), 100000.0) / 1000,
         # before 14 Dec the driver ran 0 ms as "netem off" (no qdisc), afterwards as netem with no delay
         "netem_qdisc": meta.get("netem_qdisc") or ("off" if fnum(meta.get("netem_ms")) == 0 else "on"),
         "serving_cuup": meta.get("serving_cuup"), "payload_b": fnum(ok[0]["payload_b"]) if ok else math.nan,
@@ -311,6 +318,13 @@ def validate(runs, studies, excludes=()):
             for r in rs:
                 if r["netem_qdisc"] == "off" and r["placement"] != "ue":
                     bad(r, "netem-off: 0 ms without the netem qdisc (~4-5 ms less); runs with it exist")
+        if any(r["placement"] == "ue" and r["ue_period_ms"] < 100 for r in rs):    # local runs: 10 ms quota period
+            for r in rs:
+                if r["placement"] == "ue" and r["ue_period_ms"] >= 100:
+                    bad(r, "ue-period: UE quota with a 100 ms period; runs with 10 ms exist")
+    for r in runs:
+        if r["valid"] and r["contention"] > 1 and r["hog_containers"] < r["contention"]:
+            bad(r, "contention: %d loops in one container compete as one cgroup (= contention 1)" % r["contention"])
     groups = defaultdict(list)
     for r in runs:
         if r["valid"]:
@@ -735,7 +749,7 @@ def main():
                     pass
                 if not (sd / "DONE").exists():
                     print("skipped %s: not finished (no DONE)" % sd.name)
-                elif meta.get("preset") != "oat" and not a.with_quick:
+                elif meta.get("preset", "quick") == "quick" and not a.with_quick:
                     print("skipped %s: preset %s (a check; --with-quick takes it)" % (sd.name, meta.get("preset", "?")))
                 else:
                     studies.append(sd)

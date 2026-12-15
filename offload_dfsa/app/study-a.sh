@@ -1,5 +1,5 @@
 # study-a.sh - offload_dfsa Study A driver (static placement), sourced by testbed-ctl.sh:
-#   ./testbed-ctl.sh offload [--preset oat|grid|cross|cont|extra|quick] [--n N] [--reps R] [--seed S] [--only co,edge,ue]
+#   ./testbed-ctl.sh offload [--preset oat|grid|cross|cont|extra|quick[,...]] [--n N] [--reps R] [--seed S] [--only co,edge,ue]
 #   bash testbed.sh --detach offload ...   (from the PC: keeps running if the PC's ssh drops;
 #                                           the results are copied back when it ends)
 # The centraloffice and the edge must have this version: ./testbed-ctl.sh pull.
@@ -8,8 +8,13 @@
 # payload (bytes for sha; yolo sends a 640x480 JPEG frame), model (yolo), the UE's CPU
 # quota (ue_app --cpus; 0.63 = 1 core at 1.2 of 1.9 GHz, 0.32 = half of that) and the
 # centraloffice distance (netem, ms one way, both hosts) and the server contention (0, or
-# that many busy-loop processes on the server's CPU, in a separate container sa_hog, so
-# the server gets 1/(1+N) of its core and its own cgroup counters stay clean).
+# that many busy-loop containers sa_hog_1..N on the server's CPU, one loop each: the kernel
+# shares a CPU between cgroups by weight, not by process count, so N loops in one container
+# take only half the core however large N is. The server gets 1/(1+N) of its core and its
+# own cgroup counters stay clean).
+# The UE's CPU budget (quota) is set with a 10 ms period (cpu.max), not docker's 100 ms:
+# with 100 ms a task under ~60 ms of CPU could run at full speed within one period, so
+# short tasks were not slowed down by the quota.
 #   preset oat (default): one factor at a time around the default
 #       sha, 24 MiB (~100 ms on a full core), 100 kB, UE 0.63, 5 ms
 #     work 2.4 / 24 / 240 MiB and payload 1 kB / 100 kB / 1 MB: every placement
@@ -72,15 +77,22 @@ sa_plan() {       # one configuration per line: placement kind work payload mode
   esac
 }
 
-sa_hog() {        # sa_hog HOST SERVER N: N busy loops on SERVER's CPUs (0 = none); sa_hog HOST - 0 stops
-  local h=$1 ct=$2 n=$3
-  R "$h" "docker rm -f sa_hog >/dev/null 2>&1; true"
+SA_HOGS="sa_hog sa_hog_1 sa_hog_2 sa_hog_3 sa_hog_4"
+sa_hog() {        # sa_hog HOST SERVER N: N busy-loop containers on SERVER's CPUs (0 = none); sa_hog HOST - 0 stops
+  local h=$1 ct=$2 n=$3 i
+  R "$h" "docker rm -f $SA_HOGS >/dev/null 2>&1; true"
   [ "$n" = 0 ] && return 0
-  # a separate container on the same cpuset: the server's cgroup counters stay its own;
-  # it ends by itself after 15 min if the driver dies
-  R "$h" "docker run -d --rm --name sa_hog --network none --cpuset-cpus \$(docker inspect -f '{{.HostConfig.CpusetCpus}}' $ct) \
-    --entrypoint sh \$(docker inspect -f '{{.Config.Image}}' $ct) -c 'i=0; while [ \$i -lt $n ]; do (while :; do :; done) & i=\$((i+1)); done; sleep 900; kill 0' >/dev/null" \
-    || { say "sa_hog: could not start $n busy loops next to $ct on $h"; return 1; }
+  # separate containers on the same cpuset, one loop each; each ends by itself after 15 min
+  # if the driver dies
+  for i in $(seq 1 "$n"); do
+    R "$h" "docker run -d --rm --name sa_hog_$i --network none --cpuset-cpus \$(docker inspect -f '{{.HostConfig.CpusetCpus}}' $ct) \
+      --entrypoint sh \$(docker inspect -f '{{.Config.Image}}' $ct) -c '(while :; do :; done) & sleep 900; kill 0' >/dev/null" \
+      || { say "sa_hog: could not start busy loop $i next to $ct on $h"; return 1; }
+  done
+}
+
+sa_quota() {      # the UE's CPU budget $1 (cores) with a 10 ms period, written to the cgroup's cpu.max
+  R "$CO" "id=\$(docker inspect -f '{{.Id}}' ue_app) && q=\$(awk -v c=$1 'BEGIN{printf \"%d\", c*10000}') && echo \"\$q 10000\" | sudo -n tee /sys/fs/cgroup/system.slice/docker-\$id.scope/cpu.max >/dev/null"
 }
 
 SA_CUCP=${SA_CUCP:-192.168.71.140}     # the CU-CP's telnet server (core_net), port 9090
@@ -180,7 +192,7 @@ sa_run() {        # one configuration: rep placement kind work payload model ue_
     ue)   srv="--server local" ;;
   esac
   sa_netem "$d" || return 1
-  R "$CO" "docker update --cpus $q ue_app >/dev/null" || { say "docker update --cpus $q ue_app failed"; return 1; }
+  sa_quota "$q" || { say "setting the UE's CPU budget $q (cpu.max) failed"; return 1; }
   case $kind in
     sha)  args="--kind sha --work $work --payload $pay" ;;
     yolo) args="--kind yolo --model $model --resize 640x480" ;;
@@ -189,7 +201,8 @@ sa_run() {        # one configuration: rep placement kind work payload model ue_
   R "$CO" "mkdir -p $dir"
   tag=sa$(date +%H%M%S)_$SA_IDX
   case $pl in co) hh=$CO; sa_hog "$CO" app_co "$c" || return 1 ;; edge) hh=$EDGE; sa_hog "$EDGE" app_e "$c" || return 1 ;; esac
-  local hog_co="" hog_e=""; [ "$c" != 0 ] && case $pl in co) hog_co=sa_hog ;; edge) hog_e=sa_hog ;; esac
+  local hog_co="" hog_e="" hogs=""; [ "$c" != 0 ] && hogs=$(seq -f 'sa_hog_%g' -s ' ' 1 "$c")
+  [ "$c" != 0 ] && case $pl in co) hog_co=$hogs ;; edge) hog_e=$hogs ;; esac
   R "$CO" "bash app/measure.sh start ${tag}_co ue_app app_co $hog_co"; R "$EDGE" "bash app/measure.sh start ${tag}_edge app_e $hog_e"
   sleep 3                                     # baseline power and CPU before the batch
   t0=$(R "$CO" "date +%s.%N")
@@ -200,16 +213,16 @@ sa_run() {        # one configuration: rep placement kind work payload model ue_
   R "$CO" "bash app/measure.sh stop ${tag}_co $dir/co >/dev/null"
   R "$EDGE" "bash app/measure.sh stop ${tag}_edge -" | R "$CO" "mkdir -p $dir/edge && tar -C $dir/edge -xf -"
   [ "$c" != 0 ] && [ -n "$hh" ] && sa_hog "$hh" - 0
-  printf 'run=%s\nrep=%s\nplacement=%s\nkind=%s\nwork=%s\npayload=%s\nmodel=%s\nue_cpus=%s\nnetem_ms=%s\ncontention=%s\nnetem_qdisc=on\nn=%s\nwarmup=3\nserving_cuup=%s\noff_co=%s\noff_edge=%s\nt0=%s\nt1=%s\nrc=%s\n' \
-    "$run" "$rep" "$pl" "$kind" "$work" "$pay" "$model" "$q" "$d" "$c" "$SA_N" "${sv#* }" "$oco" "$oed" "$t0" "$t1" "$rc" | R "$CO" "cat > $dir/meta.env"
+  printf 'run=%s\nrep=%s\nplacement=%s\nkind=%s\nwork=%s\npayload=%s\nmodel=%s\nue_cpus=%s\nnetem_ms=%s\ncontention=%s\nhog_containers=%s\nue_cpu_period_us=10000\nnetem_qdisc=on\nn=%s\nwarmup=3\nserving_cuup=%s\noff_co=%s\noff_edge=%s\nt0=%s\nt1=%s\nrc=%s\n' \
+    "$run" "$rep" "$pl" "$kind" "$work" "$pay" "$model" "$q" "$d" "$c" "$c" "$SA_N" "${sv#* }" "$oco" "$oed" "$t0" "$t1" "$rc" | R "$CO" "cat > $dir/meta.env"
   echo "$run done" | R "$CO" "cat >> $RES/$SA_STUDY/runs.txt"
 }
 
 sa_cleanup() {
   trap '' INT TERM HUP
   say "cleaning up: netem off, ue_app back to its quota"
-  local h; for h in "$CO" "$EDGE"; do R "$h" "docker rm -f sa_hog >/dev/null 2>&1; bash ./netem.sh off; sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tbm_'; sudo -n pkill -INT -f '[p]erf stat -a -x, -e cycles,instructions --for-each-cgroup'; true" >/dev/null 2>&1; done
-  R "$CO" "docker exec ue_0 pkill -f 'ping -i 0.05 -I oaitun_ue1'; [ -f testbed.env ] && . ./testbed.env; docker update --cpus \${UE_APP_CPUS:-1.0} ue_app >/dev/null 2>&1; true"
+  local h; for h in "$CO" "$EDGE"; do R "$h" "docker rm -f $SA_HOGS >/dev/null 2>&1; bash ./netem.sh off; sudo -n pkill -f '[m]etrics-sampler.sh /tmp/tbm_'; sudo -n pkill -INT -f '[p]erf stat -a -x, -e cycles,instructions --for-each-cgroup'; true" >/dev/null 2>&1; done
+  R "$CO" "docker exec ue_0 pkill -f 'ping -i 0.05 -I oaitun_ue1'; [ -f testbed.env ] && . ./testbed.env; docker update --cpus \${UE_APP_CPUS:-1.0} ue_app >/dev/null 2>&1; id=\$(docker inspect -f '{{.Id}}' ue_app) && q=\$(awk -v c=\${UE_APP_CPUS:-1.0} 'BEGIN{printf \"%d\", c*100000}') && echo \"\$q 100000\" | sudo -n tee /sys/fs/cgroup/system.slice/docker-\$id.scope/cpu.max >/dev/null 2>&1; true"
 }
 
 sa_interrupted() { say "interrupted"; sa_cleanup; exit 130; }
@@ -230,7 +243,7 @@ offload_study() {
   done
   R "$CO" "test -f ../results/offload_results.py" || { say "the centraloffice has no results/offload_results.py: ./testbed-ctl.sh pull"; miss=1; }
   [ $miss = 0 ] || return 1
-  plan=$(sa_plan "$preset") || return 1
+  plan=$(for p_ in ${preset//,/ }; do sa_plan "$p_" || exit 1; done | awk '!seen[$0]++') || return 1
   [ -n "$only" ] && plan=$(echo "$plan" | awk -v o=",$only," 'index(o, "," $1 ",")')
   [ -n "$plan" ] || { say "no configuration left (--only $only: ue, co, edge, comma-separated)"; return 1; }
   seed=${seed:-$(date +%s)}
