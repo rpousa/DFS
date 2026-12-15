@@ -457,6 +457,103 @@ services:
              stdbuf -oL tee /opt/oai-gnb/logs/cuup_co_stdout.log"
 
   # ==========================================
+  # stack_dfsa (Study B, step b1e): migration targets for upf_co and app_co, the rest of
+  # the centraloffice's stack (CU-UP .140, UPF .141, app .142 on cuup_net). Same images,
+  # addresses and mounts as there; profile "migrate", started/created by
+  # cuup-mig-edge.sh prep. The UPF holder creates what upf_co's process made in its
+  # netns on the centraloffice and CRIU does not carry (the netns is external): the
+  # persistent tun0 (12.1.1.1/24) and the routes of the other pools through it.
+  # ==========================================
+  upf_co_net:
+    profiles: ["migrate"]
+    image: ext_dn:comnetsemu                  # has iproute2 for tun0 (upf_co joins this netns)
+    container_name: upf_co_net
+    hostname: upf_co
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        ip link show tun0 >/dev/null 2>&1 || ip tuntap add dev tun0 mode tun
+        ip addr replace 12.1.1.1/24 dev tun0
+        ip link set tun0 up
+        ip route replace 13.1.1.0/24 via 12.1.1.1 dev tun0
+        ip route replace 14.1.1.0/24 via 12.1.1.1 dev tun0
+        exec sleep infinity
+    healthcheck:
+      disable: true
+    sysctls:
+      - net.ipv4.ip_forward=1
+    cpuset: "${EDGE_HOST_CPUS:-0-2}"
+    networks:
+      cuup_net:
+        ipv4_address: 192.168.64.141
+        interface_name: eth0
+        aliases:
+          - upf_co
+    ports:
+      - "192.168.1.221:2175:2152/udp"       # GTP-U N3 of the migrated upf_co (via the CO redirect)
+      - "192.168.1.221:8815:8805/udp"       # PFCP N4 of the migrated upf_co (via the CO redirect)
+
+  upf_co:
+    profiles: ["migrate"]
+    image: upf_1:comnetsemu
+    container_name: upf_co
+    network_mode: "service:upf_co_net"
+    depends_on:
+      - upf_co_net
+    cap_add:
+      - NET_ADMIN
+      - SYS_NICE
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - ./configs/upf_co/upf_co_config.yaml:/openair-upf/etc/config.yaml
+      - ./logs/upf_co:/openair-upf/logs
+    environment:
+      - ETH0_IP=192.168.64.141
+    cpuset: "${EDGE_HOST_CPUS:-0-2}"
+    entrypoint: [""]
+    command: >
+      sh -c "sysctl -w net.ipv4.ip_forward=1 2>/dev/null || true;
+             sleep 2 &&
+             /openair-upf/bin/oai_upf -c /openair-upf/etc/config.yaml -o"
+
+  app_co_net:
+    profiles: ["migrate"]
+    image: ext_dn:comnetsemu                  # has iproute2 (the app image has not)
+    container_name: app_co_net
+    hostname: app_co
+    cap_add:
+      - NET_ADMIN
+    entrypoint: ["/bin/bash", "-c", "ip route replace 12.1.1.0/24 via 192.168.64.141 dev eth0; exec sleep infinity"]
+    healthcheck:
+      disable: true
+    cpuset: "${EDGE_HOST_CPUS:-0-2}"
+    networks:
+      cuup_net:
+        ipv4_address: 192.168.64.142
+        interface_name: eth0
+        aliases:
+          - app_co
+
+  # the migrated app_co shares CPU 16 with app_e: in a migration run only one of them works
+  app_co:
+    profiles: ["migrate"]
+    image: offload-bench:latest
+    container_name: app_co
+    network_mode: "service:app_co_net"
+    depends_on:
+      - app_co_net
+    cpuset: "${EDGE_MIG_APP_CPU:-16}"
+    cpus: ${CO_APP_CPUS:-1.0}
+    volumes:
+      - ./app:/app:ro
+    command: ["python3", "/app/offload_bench.py", "serve", "--port", "5555"]
+
+  # ==========================================
   # offload_dfsa app (app/): the edge server, in ext_dn_e's network namespace: the UE
   # reaches it at 192.168.82.135:5555 through its URLLC session (upf_e). CPU 16, the only
   # edge CPU with a free sibling (the DU is on 3-15). Profile "apps", as on the centraloffice.

@@ -50,7 +50,7 @@ case "${1:-}" in
     docker_user -p udp --dport $MIG_F1U_HP:$MIG_N3_HP -j ACCEPT
     case "${2:-}" in
       co)   peers="192.168.64.141 192.168.64.142 192.168.72.135" ;;   # UPF_co, app_co (stack net), ext_dn_co (from the UPF across bridges)
-      edge) peers="192.168.81.154 192.168.81.151" ;;    # UPF_e, DU_e1
+      edge) peers="192.168.81.154 192.168.81.151 192.168.64.141 192.168.64.142" ;;    # UPF_e, DU_e1, upf_co / app_co holders (stack_dfsa)
       *)    echo "usage: $0 prep co|edge"; exit 1 ;;
     esac
     # Docker's drop may live in "ip raw" (iptables-nft backend) or in its own

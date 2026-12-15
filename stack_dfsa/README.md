@@ -4,8 +4,8 @@ A copy of `offload_dfsa`, taken on 15 Dec 2026 after Study A, for Study B of `do
 
 | step | what | status |
 |---|---|---|
-| b1 | **stack network** on the centraloffice: `cuup_co` .140, `upf_co` .141 and `app_co` .142 on `cuup_net` (192.168.64.128/26), each in a holder container | code 15 Dec, not yet deployed |
-| b1e | the same holders on the edge, with the UPF's tun0 and routes created before a restore | next |
+| b1 | **stack network** on the centraloffice: `cuup_co` .140, `upf_co` .141 and `app_co` .142 on `cuup_net` (192.168.64.128/26), each in a holder container | **done** 15 Dec: deploy OK, SMF associated with the UPF at .141, UE→app_co at .142: RTT 9.9 ms, tasks as before; eMBB→ext_dn_co through the host route |
+| b1e | the same holders on the edge: `upf_co_net` (.141, tun0 12.1.1.1/24 + routes of 13/14.1.1.0/24, ports 2175/8815) and `app_co_net` (.142); `upf_co`, `app_co` created, not started (`cuup-mig-edge.sh prep`, run by the edge deploy) | code 15 Dec, not yet deployed |
 | b2 | `stack-migrate.sh` (CRIU of the three, one copy, F1-U + N4 redirect) and `stack-handover.sh` (E1 relocation + app switch) | |
 | b3 | standby cost of the idle stack (10 min, RAPL and memory) | |
 | b4 | Study B runs | |
