@@ -412,15 +412,16 @@ def write_md(path, study, cfgs, dropped=(), drv=(), energy_note=""):
                   d["unit"], d["levels"], d["note"]) for d in drv]
     if energy_note:
         lines += ["", "## UE energy model (3GPP TR 38.840 units)", "", energy_note, "",
-                  "| placement | kind | work MiB | payload B | model | UE Mcycles/task | uplink s | radio units·s (0 dBm) | radio units·s (23 dBm) |"
+                  "| placement | kind | work MiB | payload B | model | UE Mcycles/task | UE CPU mJ | uplink s | radio units·s (0 dBm) | radio units·s (23 dBm) | break-even mW/unit (0 dBm) | break-even mW/unit (23 dBm) |"
                   + (" UE mJ (0 dBm) | UE mJ (23 dBm) |" if "ue_energy_mj" in cfgs[0] else ""),
-                  "|---|---|---|---|---|---|---|---|---|" + ("---|---|" if "ue_energy_mj" in cfgs[0] else "")]
+                  "|---|---|---|---|---|---|---|---|---|---|---|---|" + ("---|---|" if "ue_energy_mj" in cfgs[0] else "")]
         for c in cfgs:
             if c["contention"] or not math.isclose(c["netem_ms"], DEFAULT["netem_ms"]) or not math.isclose(c["ue_cpus"], DEFAULT["ue_cpus"]):
                 continue
             row = [LABEL.get(c["placement"], c["placement"]), c["kind"], fmt(c["work"]),
                    "%d" % c["payload"] if c["kind"] == "sha" else "", c["model"] if c["model"] not in ("-", None) else "",
-                   fmt(c["ue_mcycles_per_task"]), fmt(c["ue_ul_s"], 3), fmt(c["ue_radio_units_s"]), fmt(c["ue_radio_units_s_23dbm"])]
+                   fmt(c["ue_mcycles_per_task"]), fmt(c["ue_cpu_mj"]), fmt(c["ue_ul_s"], 3), fmt(c["ue_radio_units_s"]),
+                   fmt(c["ue_radio_units_s_23dbm"]), fmt(c["ue_breakeven_mw_per_unit"], 2), fmt(c["ue_breakeven_mw_per_unit_23dbm"], 2)]
             if "ue_energy_mj" in c:
                 row += [fmt(c["ue_energy_mj"], 2), fmt(c["ue_energy_mj_23dbm"], 2)]
             lines.append("| " + " | ".join(row) + " |")
@@ -446,6 +447,30 @@ def cfg_name(c):
 TR_PDCCH, TR_UL_0DBM, TR_UL_23DBM = 100.0, 250.0, 700.0
 
 
+def measured_nj_per_cycle(cfgs):
+    """marginal energy per cycle measured on the hosts: the RAPL energy above the idle
+    baseline per task against the perf cycles per task, fitted through 0 over the
+    configurations without contention. ue: the UE container on the centraloffice (local
+    runs); edge: app_e (edge runs); co: app_co + ue_app (centraloffice runs, same host)"""
+    pts = {"ue": [], "edge": [], "co": []}
+    for c in cfgs:
+        if c["contention"]:
+            continue
+        if c["placement"] == "ue":
+            pts["ue"].append((c["ue_mcycles_per_task"], c["co_extra_j_per_task"]))
+        elif c["placement"] == "edge":
+            pts["edge"].append((c["srv_mcycles_per_task"], c["edge_extra_j_per_task"]))
+        elif c["placement"] == "co":
+            pts["co"].append((c["srv_mcycles_per_task"] + c["ue_mcycles_per_task"], c["co_extra_j_per_task"]))
+    out = {}
+    for k, v in pts.items():
+        v = [(x, y) for x, y in v if not (math.isnan(x) or math.isnan(y)) and x > 0]
+        if len(v) >= 3:
+            out[k] = 1000 * sum(x * y for x, y in v) / sum(x * x for x, y in v)    # J per Mcycle -> nJ per cycle
+            out[k + "_n"] = len(v)
+    return out
+
+
 def ue_energy(cfgs, ul_mbps, unit_mw, nj_cycle):
     """per configuration: the UE's radio energy (TR 38.840 units x s) and, if both
     calibrations are given, the UE's total energy per task (mJ): CPU cycles + radio.
@@ -463,9 +488,23 @@ def ue_energy(cfgs, ul_mbps, unit_mw, nj_cycle):
             c["ue_radio_units_s"] = TR_UL_0DBM * t_ul + TR_PDCCH * (t - t_ul)
             c["ue_radio_units_s_23dbm"] = TR_UL_23DBM * t_ul + TR_PDCCH * (t - t_ul)
         c["ue_ul_s"] = t_ul
+        c["ue_cpu_mj"] = c["ue_mcycles_per_task"] * nj_cycle if nj_cycle else math.nan     # Mcycles x nJ = mJ
         if unit_mw and nj_cycle:
-            c["ue_energy_mj"] = c["ue_mcycles_per_task"] * 1e6 * nj_cycle * 1e-6 + c["ue_radio_units_s"] * unit_mw
-            c["ue_energy_mj_23dbm"] = c["ue_mcycles_per_task"] * 1e6 * nj_cycle * 1e-6 + c["ue_radio_units_s_23dbm"] * unit_mw
+            c["ue_energy_mj"] = c["ue_cpu_mj"] + c["ue_radio_units_s"] * unit_mw
+            c["ue_energy_mj_23dbm"] = c["ue_cpu_mj"] + c["ue_radio_units_s_23dbm"] * unit_mw
+    # without a watt value for the TR units: the largest mW per unit at which offloading
+    # still saves the UE energy (the CPU energy it saves, over the radio units it spends)
+    for c in cfgs:
+        c["ue_breakeven_mw_per_unit"] = c["ue_breakeven_mw_per_unit_23dbm"] = math.nan
+        if c["placement"] == "ue" or not nj_cycle:
+            continue
+        loc = _get(cfgs, placement="ue", kind=c["kind"], model=c["model"], contention=0.0, ue_cpus=c["ue_cpus"],
+                   **({"work": c["work"], "payload": DEFAULT["payload"]} if c["kind"] == "sha" else {}))
+        if not loc:
+            continue
+        saved = loc["ue_cpu_mj"] - c["ue_cpu_mj"]
+        for key, u in (("ue_breakeven_mw_per_unit", c["ue_radio_units_s"]), ("ue_breakeven_mw_per_unit_23dbm", c["ue_radio_units_s_23dbm"])):
+            c[key] = max(saved, 0.0) / u if u > 0 else math.nan
 
 
 def _get(cfgs, **kw):
@@ -731,7 +770,7 @@ def main():
     ap.add_argument("--keep-all", action="store_true", help="no validity checks: every run counts")
     ap.add_argument("--ul-mbps", type=float, default=18.0, help="UE uplink rate for the energy model (step 0: 17-19)")
     ap.add_argument("--unit-mw", type=float, default=0.0, help="mW of one TR 38.840 power unit (no default: give its source)")
-    ap.add_argument("--nj-per-cycle", type=float, default=0.0, help="UE CPU energy per cycle in nJ (no default: give its source)")
+    ap.add_argument("--nj-per-cycle", type=float, default=0.0, help="UE CPU energy per cycle in nJ (default: measured on the centraloffice)")
     ap.add_argument("--exclude", action="append", default=[], metavar="PATTERN",
                     help="leave out runs whose <study>/<run> matches this glob (repeatable)")
     a = ap.parse_args()
@@ -781,13 +820,20 @@ def main():
         write_csv(out / "runs.csv", runs, RUN_COLS)
         return 1
     cfgs = aggregate(good)
-    ue_energy(cfgs, a.ul_mbps, a.unit_mw, a.nj_per_cycle)
+    nj = measured_nj_per_cycle(cfgs)
+    nj_ue = a.nj_per_cycle or nj.get("ue", 0.0)
+    ue_energy(cfgs, a.ul_mbps, a.unit_mw, nj_ue)
     drv = derived(cfgs)
-    note = ("Offloaded: uplink at %g Mbit/s for the payload (%g units at 0 dBm, %g at 23 dBm), PDCCH monitoring "
-            "(%g units) for the rest of the task time; local: no radio. Units are relative to deep sleep (1). "
+    note = ("Energy per CPU cycle measured on the hosts (RAPL above the idle baseline against perf cycles, fit through 0): "
+            + ", ".join("%s %.2f nJ/cycle (%d configurations)" % (k, nj[k], nj[k + "_n"]) for k in ("ue", "edge", "co") if k in nj)
+            + ". UE CPU energy = UE cycles x %.2f nJ/cycle (%s): the UE's cycles priced at this Xeon core, an upper "
+              "bound for a phone core. " % (nj_ue, "given" if a.nj_per_cycle else "measured")
+            + "Radio, 3GPP TR 38.840 relative units: offloaded, uplink at %g Mbit/s for the payload (%g units at 0 dBm, "
+              "%g at 23 dBm) and PDCCH monitoring (%g units) for the rest of the task; local, no radio. "
             % (a.ul_mbps, TR_UL_0DBM, TR_UL_23DBM, TR_PDCCH)
-            + ("Totals use %g mW per unit and %g nJ per UE CPU cycle." % (a.unit_mw, a.nj_per_cycle) if a.unit_mw and a.nj_per_cycle
-               else "No totals: give --unit-mw and --nj-per-cycle (with their source) to add the UE energy in mJ."))
+            + ("Totals use %g mW per unit." % a.unit_mw if a.unit_mw else
+               "The TR gives no watts, so the table gives the break-even: offloading saves UE energy as long as one "
+               "unit costs less than that many mW (e.g. PDCCH monitoring = 100 units below 100x that)."))
     write_csv(out / "runs.csv", runs, RUN_COLS)
     write_csv(out / "configs.csv", cfgs, list(cfgs[0].keys()))
     if drv:
