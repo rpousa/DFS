@@ -5,7 +5,7 @@
 #
 #   bash testbed.sh status | diag | stop | down
 #   bash testbed.sh deploy [--pull] [--fresh] [--no-reboot]      (or "up")
-#   bash testbed.sh run cr | reloc | mig | back
+#   bash testbed.sh run cr | reloc | mig | back | smig | sback   (smig/sback: stack_dfsa, the whole stack)
 #   bash testbed.sh campaign -n 3 [-s "reloc cr mig back"] [--load 50M] [--settle 20]
 #   bash testbed.sh checks [--uplink] | upf-dump | upf-restore | tun-probe    offload_dfsa steps 0, 0b
 #   bash testbed.sh criu-tun [--install|--status|--uninstall]    CRIU with the tun fix (criu_tun/)

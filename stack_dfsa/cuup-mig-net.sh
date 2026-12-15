@@ -17,12 +17,15 @@
 #                     to across bridges: UPF_co on the CO, UPF_e and DU_e1 on
 #                     the edge. Docker adds them again when a container restarts.
 #   redirect <ip>     (centraloffice) send cuup_co traffic to <ip>:2173/2174
+#   redirect-stack <ip>  (centraloffice, stack_dfsa) the same plus upf_co's N3 and N4:
+#                     this host's 2152 and 8805 (and .141's) to <ip>:2175/8815
 #   clear             (centraloffice) back to the local cuup_co
 #   show              list the rules
 set -u
 CIP=192.168.64.140; NET=192.168.64.128/26
 CO_IP=${CO_IP:-192.168.1.219}
 F1U=2153; N3=2152; CO_F1U_HP=2153; CO_N3_HP=2154; MIG_F1U_HP=2173; MIG_N3_HP=2174
+UIP=192.168.64.141; U_N3=2152; U_N4=8805; MIG_UN3_HP=2175; MIG_UN4_HP=8815   # upf_co (stack_dfsa)
 say() { echo "[cuup-mig-net] $*"; }
 
 docker_user() {   # idempotent DOCKER-USER rule
@@ -37,9 +40,11 @@ del_comment() {   # delete every rule with comment CUUPMIG in table/chain
 }
 flush_ct() {      # existing UDP flows keep their old NAT binding: drop them
   command -v conntrack >/dev/null || { say "WARNING: conntrack not installed (sudo apt install conntrack): old flows keep their path"; return; }
-  for p in $CO_F1U_HP $CO_N3_HP; do sudo conntrack -D -p udp --orig-dst "$CO_IP" --orig-port-dst $p >/dev/null 2>&1; done
-  sudo conntrack -D -p udp --orig-dst "$CIP" >/dev/null 2>&1
-  sudo conntrack -D -p udp --reply-src "$CIP" >/dev/null 2>&1
+  for p in $CO_F1U_HP $CO_N3_HP $U_N3 $U_N4; do sudo conntrack -D -p udp --orig-dst "$CO_IP" --orig-port-dst $p >/dev/null 2>&1; done
+  for ip in $CIP $UIP; do
+    sudo conntrack -D -p udp --orig-dst "$ip" >/dev/null 2>&1
+    sudo conntrack -D -p udp --reply-src "$ip" >/dev/null 2>&1
+  done
   return 0
 }
 
@@ -50,7 +55,7 @@ case "${1:-}" in
     docker_user -p udp --dport $MIG_F1U_HP:$MIG_N3_HP -j ACCEPT
     case "${2:-}" in
       co)   peers="192.168.64.141 192.168.64.142 192.168.72.135" ;;   # UPF_co, app_co (stack net), ext_dn_co (from the UPF across bridges)
-      edge) peers="192.168.81.154 192.168.81.151 192.168.64.141 192.168.64.142" ;;    # UPF_e, DU_e1, upf_co / app_co holders (stack_dfsa)
+      edge) peers="192.168.81.154 192.168.81.151 192.168.81.140 192.168.64.141 192.168.64.142" ;;    # UPF_e, DU_e1, CU-UP_e, upf_co / app_co holders (stack_dfsa)
       *)    echo "usage: $0 prep co|edge"; exit 1 ;;
     esac
     # Docker's drop may live in "ip raw" (iptables-nft backend) or in its own
@@ -90,6 +95,18 @@ case "${1:-}" in
     sudo nft insert rule ip nat POSTROUTING ip daddr "$T" udp dport "{ $MIG_F1U_HP, $MIG_N3_HP }" counter masquerade comment '"CUUPMIG"' || exit 1
     flush_ct
     say "cuup_co traffic now goes to $T:$MIG_F1U_HP/$MIG_N3_HP" ;;
+  redirect-stack)
+    T=${2:?usage: $0 redirect-stack <target-lan-ip>}
+    bash "$0" redirect "$T" || exit 1
+    for r in "ip daddr $CO_IP udp dport $U_N3 counter dnat to $T:$MIG_UN3_HP" \
+             "ip daddr $CO_IP udp dport $U_N4 counter dnat to $T:$MIG_UN4_HP" \
+             "ip daddr $UIP udp dport $U_N3 counter dnat to $T:$MIG_UN3_HP" \
+             "ip daddr $UIP udp dport $U_N4 counter dnat to $T:$MIG_UN4_HP"; do
+      sudo nft insert rule ip nat PREROUTING $r comment '"CUUPMIG"' || exit 1
+    done
+    sudo nft insert rule ip nat POSTROUTING ip daddr "$T" udp dport "{ $MIG_UN3_HP, $MIG_UN4_HP }" counter masquerade comment '"CUUPMIG"' || exit 1
+    flush_ct
+    say "upf_co traffic now goes to $T:$MIG_UN3_HP/$MIG_UN4_HP" ;;
   clear)
     del_comment "ip nat" PREROUTING; del_comment "ip nat" POSTROUTING
     flush_ct

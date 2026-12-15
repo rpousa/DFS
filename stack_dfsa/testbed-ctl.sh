@@ -248,7 +248,7 @@ on_int() {
   say "stopping the collectors"; stop_collectors; exit 130
 }
 
-ue_ok() { R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 192.168.72.135 >/dev/null 2>&1"; }
+ue_ok() { R "$CO" "docker exec ue_0 ping -c 3 -W 2 -I oaitun_ue1 ${UE_OK_TGT:-192.168.72.135} >/dev/null 2>&1"; }   # stack runs: the app (.142)
 
 CAMP=""; IDX=0; LOAD=""; SETTLE=20
 # "UE CUUP": the newest UE and the CU-UP serving it, from the CU-CP's own log. reloc-ctl's
@@ -283,13 +283,16 @@ run_one() {
     cr)    cmd="./cr-test.sh";            dur=30 ;;
     mig)   cmd="./cr-migrate.sh";         dur=35 ;;
     back)  cmd="./cr-migrate.sh back";    dur=35 ;;
+    smig)  cmd="./stack-migrate.sh";      dur=45 ;;     # stack_dfsa b2: cuup_co + upf_co + app_co
+    sback) cmd="./stack-migrate.sh back"; dur=45 ;;
     *) say "unknown mode $m"; return 1 ;;
   esac
   where=$(where_cuup)
   case $m in
-    reloc|cr|mig) [ "$where" = co ]   || { say "skip $m: cuup_co runs on '$where', needs co"; return 1; } ;;
-    back)         [ "$where" = edge ] || { say "skip $m: cuup_co runs on '$where', needs edge"; return 1; } ;;
+    reloc|cr|mig|smig) [ "$where" = co ]   || { say "skip $m: cuup_co runs on '$where', needs co"; return 1; } ;;
+    back|sback)        [ "$where" = edge ] || { say "skip $m: cuup_co runs on '$where', needs edge"; return 1; } ;;
   esac
+  case $m in smig|sback) UE_OK_TGT=192.168.64.142 ;; esac     # ext_dn_co is out of reach while the stack is on the edge
   if ! ue_ok; then
     say "UE eMBB has no traffic"; diag
     if [ "${UE_RECOVER:-1}" = 1 ]; then
@@ -421,7 +424,7 @@ case "${1:-}" in
   status) status ;;
   campaign) shift; campaign "$@" ;;
   stop) stop_collectors; say "collectors stopped on all hosts" ;;
-  run) shift; need_access; run_one "${1:?mode: reloc|cr|mig|back}"; finish ;;
+  run) shift; need_access; run_one "${1:?mode: reloc|cr|mig|back|smig|sback}"; finish ;;
   diag) diag ;;
   checks) shift; checks "$@" ;;
   upf-dump) upf_dump ;;
