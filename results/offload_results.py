@@ -412,16 +412,17 @@ def write_md(path, study, cfgs, dropped=(), drv=(), energy_note=""):
                   d["unit"], d["levels"], d["note"]) for d in drv]
     if energy_note:
         lines += ["", "## UE energy model (3GPP TR 38.840 units)", "", energy_note, "",
-                  "| placement | kind | work MiB | payload B | model | UE Mcycles/task | UE CPU mJ | uplink s | radio units·s (0 dBm) | radio units·s (23 dBm) | break-even mW/unit (0 dBm) | break-even mW/unit (23 dBm) |"
-                  + (" UE mJ (0 dBm) | UE mJ (23 dBm) |" if "ue_energy_mj" in cfgs[0] else ""),
-                  "|---|---|---|---|---|---|---|---|---|---|---|---|" + ("---|---|" if "ue_energy_mj" in cfgs[0] else "")]
+                  "| placement | kind | work MiB | payload B | model | UE Mcycles/task | UE CPU mJ | uplink s | radio units·s, no DRX (0 dBm) | radio units·s, C-DRX (0 dBm) | radio units·s, C-DRX (23 dBm) | break-even mW/unit, C-DRX (0 dBm) | break-even mW/unit, C-DRX (23 dBm) |"
+                  + (" UE mJ, C-DRX (0 dBm) | UE mJ, C-DRX (23 dBm) |" if "ue_energy_mj" in cfgs[0] else ""),
+                  "|---|---|---|---|---|---|---|---|---|---|---|---|---|" + ("---|---|" if "ue_energy_mj" in cfgs[0] else "")]
         for c in cfgs:
             if c["contention"] or not math.isclose(c["netem_ms"], DEFAULT["netem_ms"]) or not math.isclose(c["ue_cpus"], DEFAULT["ue_cpus"]):
                 continue
             row = [LABEL.get(c["placement"], c["placement"]), c["kind"], fmt(c["work"]),
                    "%d" % c["payload"] if c["kind"] == "sha" else "", c["model"] if c["model"] not in ("-", None) else "",
                    fmt(c["ue_mcycles_per_task"]), fmt(c["ue_cpu_mj"]), fmt(c["ue_ul_s"], 3), fmt(c["ue_radio_units_s"]),
-                   fmt(c["ue_radio_units_s_23dbm"]), fmt(c["ue_breakeven_mw_per_unit"], 2), fmt(c["ue_breakeven_mw_per_unit_23dbm"], 2)]
+                   fmt(c["ue_radio_units_s_cdrx"]), fmt(c["ue_radio_units_s_cdrx_23dbm"]),
+                   fmt(c["ue_breakeven_mw_per_unit_cdrx"], 2), fmt(c["ue_breakeven_mw_per_unit_cdrx_23dbm"], 2)]
             if "ue_energy_mj" in c:
                 row += [fmt(c["ue_energy_mj"], 2), fmt(c["ue_energy_mj_23dbm"], 2)]
             lines.append("| " + " | ".join(row) + " |")
@@ -440,11 +441,31 @@ def cfg_name(c):
 
 
 # ----------------------------------------------------------------------------- derived results
-# UE power model, 3GPP TR 38.840 (FR1, Table 8.1.1-1), in its relative power units (deep sleep
-# = 1): PDCCH-only monitoring 100, uplink 250 at 0 dBm / 700 at 23 dBm. The TR gives no watts;
-# --unit-mw sets the watts of one unit and --nj-per-cycle the UE CPU's energy per cycle, and
-# only then is a total in mJ written. Check the unit values against the TR before citing them.
+# UE power model: 3GPP TR 38.840 V16.0.0 (2019-06), section 8.1.1, Table 18 (FR1) and Table 19,
+# in relative power units (deep sleep = 1): PDCCH-only 100, uplink (PUSCH) 250 at 0 dBm and 700
+# at 23 dBm, deep sleep 1 with 450 units x ms of transition energy (20 ms transition). The TR
+# gives no watts: --unit-mw sets the mW of one unit, else the break-even is reported.
+# C-DRX: the TR's reference for FTP-like traffic (section 8.2): cycle 160 ms, inactivity timer
+# 100 ms, FR1 on-duration 8 ms.
 TR_PDCCH, TR_UL_0DBM, TR_UL_23DBM = 100.0, 250.0, 700.0
+TR_DEEP, TR_DEEP_TRANS_UMS = 1.0, 450.0
+DRX_CYCLE_MS, DRX_INACT_MS, DRX_ON_MS = 160.0, 100.0, 8.0
+# average power of a C-DRX cycle: on-duration in PDCCH monitoring, the rest in deep sleep
+# (152 ms > its 20 ms transition), plus its transition energy once per cycle
+TR_DRX_AVG = (DRX_ON_MS * TR_PDCCH + (DRX_CYCLE_MS - DRX_ON_MS) * TR_DEEP + TR_DEEP_TRANS_UMS) / DRX_CYCLE_MS
+
+
+def radio_units_s(t_total_s, t_ul_s, ul_units, drx):
+    """UE radio energy of one offloaded task, TR 38.840 units x s, above deep sleep.
+    no DRX: uplink for the payload, PDCCH monitoring for the rest of the task.
+    C-DRX (isolated task): uplink; PDCCH monitoring for up to the inactivity timer while
+    waiting, then DRX cycles; after the result another inactivity timer of monitoring
+    (the tail) before the UE sleeps again. Back-to-back tasks would share the tail."""
+    wait = max(t_total_s - t_ul_s, 0.0)
+    if not drx:
+        return ul_units * t_ul_s + TR_PDCCH * wait
+    ti = DRX_INACT_MS / 1e3
+    return ul_units * t_ul_s + TR_PDCCH * min(wait, ti) + TR_DRX_AVG * max(wait - ti, 0.0) + TR_PDCCH * ti
 
 
 def measured_nj_per_cycle(cfgs):
@@ -480,22 +501,25 @@ def ue_energy(cfgs, ul_mbps, unit_mw, nj_cycle):
         t = c["t_total_med_ms"] / 1e3
         if c["placement"] == "ue":
             t_ul = 0.0
-            c["ue_radio_units_s"] = 0.0
-            c["ue_radio_units_s_23dbm"] = 0.0
+            for k in ("", "_23dbm", "_cdrx", "_cdrx_23dbm"):
+                c["ue_radio_units_s" + k] = 0.0
         else:
             bits = 8 * (c["payload_b"] if not math.isnan(c["payload_b"]) else 0)
             t_ul = min(bits / (ul_mbps * 1e6), t)
-            c["ue_radio_units_s"] = TR_UL_0DBM * t_ul + TR_PDCCH * (t - t_ul)
-            c["ue_radio_units_s_23dbm"] = TR_UL_23DBM * t_ul + TR_PDCCH * (t - t_ul)
+            c["ue_radio_units_s"] = radio_units_s(t, t_ul, TR_UL_0DBM, False)
+            c["ue_radio_units_s_23dbm"] = radio_units_s(t, t_ul, TR_UL_23DBM, False)
+            c["ue_radio_units_s_cdrx"] = radio_units_s(t, t_ul, TR_UL_0DBM, True)
+            c["ue_radio_units_s_cdrx_23dbm"] = radio_units_s(t, t_ul, TR_UL_23DBM, True)
         c["ue_ul_s"] = t_ul
         c["ue_cpu_mj"] = c["ue_mcycles_per_task"] * nj_cycle if nj_cycle else math.nan     # Mcycles x nJ = mJ
         if unit_mw and nj_cycle:
-            c["ue_energy_mj"] = c["ue_cpu_mj"] + c["ue_radio_units_s"] * unit_mw
-            c["ue_energy_mj_23dbm"] = c["ue_cpu_mj"] + c["ue_radio_units_s_23dbm"] * unit_mw
+            c["ue_energy_mj"] = c["ue_cpu_mj"] + c["ue_radio_units_s_cdrx"] * unit_mw
+            c["ue_energy_mj_23dbm"] = c["ue_cpu_mj"] + c["ue_radio_units_s_cdrx_23dbm"] * unit_mw
     # without a watt value for the TR units: the largest mW per unit at which offloading
     # still saves the UE energy (the CPU energy it saves, over the radio units it spends)
     for c in cfgs:
-        c["ue_breakeven_mw_per_unit"] = c["ue_breakeven_mw_per_unit_23dbm"] = math.nan
+        for k in ("", "_23dbm", "_cdrx", "_cdrx_23dbm"):
+            c["ue_breakeven_mw_per_unit" + k] = math.nan
         if c["placement"] == "ue" or not nj_cycle:
             continue
         loc = _get(cfgs, placement="ue", kind=c["kind"], model=c["model"], contention=0.0, ue_cpus=c["ue_cpus"],
@@ -503,8 +527,9 @@ def ue_energy(cfgs, ul_mbps, unit_mw, nj_cycle):
         if not loc:
             continue
         saved = loc["ue_cpu_mj"] - c["ue_cpu_mj"]
-        for key, u in (("ue_breakeven_mw_per_unit", c["ue_radio_units_s"]), ("ue_breakeven_mw_per_unit_23dbm", c["ue_radio_units_s_23dbm"])):
-            c[key] = max(saved, 0.0) / u if u > 0 else math.nan
+        for k in ("", "_23dbm", "_cdrx", "_cdrx_23dbm"):
+            u = c["ue_radio_units_s" + k]
+            c["ue_breakeven_mw_per_unit" + k] = max(saved, 0.0) / u if u > 0 else math.nan
 
 
 def _get(cfgs, **kw):
@@ -828,9 +853,13 @@ def main():
             + ", ".join("%s %.2f nJ/cycle (%d configurations)" % (k, nj[k], nj[k + "_n"]) for k in ("ue", "edge", "co") if k in nj)
             + ". UE CPU energy = UE cycles x %.2f nJ/cycle (%s): the UE's cycles priced at this Xeon core, an upper "
               "bound for a phone core. " % (nj_ue, "given" if a.nj_per_cycle else "measured")
-            + "Radio, 3GPP TR 38.840 relative units: offloaded, uplink at %g Mbit/s for the payload (%g units at 0 dBm, "
-              "%g at 23 dBm) and PDCCH monitoring (%g units) for the rest of the task; local, no radio. "
-            % (a.ul_mbps, TR_UL_0DBM, TR_UL_23DBM, TR_PDCCH)
+            + "Radio, 3GPP TR 38.840 V16.0.0 relative units (Table 18, FR1; deep sleep = 1), above deep sleep: offloaded, "
+              "uplink at %g Mbit/s for the payload (%g units at 0 dBm, %g at 23 dBm), then PDCCH monitoring (%g units). "
+              "No DRX: monitoring for the whole wait. C-DRX (the TR's reference: cycle %g ms, inactivity %g ms, on %g ms): "
+              "monitoring up to the inactivity timer, then DRX cycles (%.1f units on average, deep sleep with its "
+              "transition energy, Table 19), plus an inactivity-timer tail after the result; an isolated task. "
+              "Local: no radio. "
+            % (a.ul_mbps, TR_UL_0DBM, TR_UL_23DBM, TR_PDCCH, DRX_CYCLE_MS, DRX_INACT_MS, DRX_ON_MS, TR_DRX_AVG)
             + ("Totals use %g mW per unit." % a.unit_mw if a.unit_mw else
                "The TR gives no watts, so the table gives the break-even: offloading saves UE energy as long as one "
                "unit costs less than that many mW (e.g. PDCCH monitoring = 100 units below 100x that)."))
