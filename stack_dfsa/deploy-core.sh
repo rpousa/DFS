@@ -195,7 +195,8 @@ for f in logs/flexric/*.log; do
     [ -f "$f" ] && [ "$(stat -c %s "$f")" -gt 209715200 ] && \
         sudo -n sh -c "tail -c 20M '$f' > '$f.tmp' && mv '$f.tmp' '$f'" 2>/dev/null
 done
-sudo -n find logs/flexric -name 'reloc_ctl_run_*.log' -mtime +3 -delete 2>/dev/null
+mkdir -p logs/flexric 2>/dev/null || sudo -n mkdir -p logs/flexric || true   # a fresh folder has none yet (find would fail and stop the deploy)
+sudo -n find logs/flexric -name 'reloc_ctl_run_*.log' -mtime +3 -delete 2>/dev/null || true
 docker compose -f "$COMPOSE_FILE" up -d flexric
 wait_for_service "flexric" 30
 print_info "Waiting for FlexRIC to bind E2AP sockets..."

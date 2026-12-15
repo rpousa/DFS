@@ -399,7 +399,7 @@ case "${1:-}" in
     # the fd and keep the lock after this script ended. The lock holds while that pid is
     # alive and is still a testbed-ctl.sh; TESTBED_FORCE=1 ignores it.
     LOCK=$LOGS/.testbed-ctl.lock.pid
-    if [ "${TESTBED_FORCE:-0}" != 1 ] && read -r lpid lrest < "$LOCK" 2>/dev/null && [ "$lpid" != $$ ] \
+    if [ "${TESTBED_FORCE:-0}" != 1 ] && read -r lpid lrest 2>/dev/null < "$LOCK" && [ "$lpid" != $$ ] \
        && kill -0 "$lpid" 2>/dev/null && tr '\0' ' ' < "/proc/$lpid/cmdline" 2>/dev/null | grep -q testbed-ctl; then
       say "another testbed-ctl.sh is running an experiment or a deploy: pid $lpid, $lrest"
       say "wait for it, or stop it: kill $lpid (on the core)"
