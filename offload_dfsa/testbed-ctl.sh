@@ -405,7 +405,15 @@ case "${1:-}" in
       say "wait for it, or stop it: kill $lpid (on the core)"
       exit 1
     fi
-    echo "$$ $* (since $(date '+%d %b %H:%M'))" > "$LOCK" ;;
+    # a full disk empties the lock file (and two runs then start together, as on 15 Dec):
+    # refuse below 2 GB free, and write the lock atomically or not at all
+    free_kb=$(df --output=avail -k "$LOGS" 2>/dev/null | tail -1)
+    if [ "${free_kb:-0}" -lt 2000000 ] 2>/dev/null; then
+      say "only $((free_kb / 1024)) MB free on the core's disk: free some space first (docker system df; du -sh logs/*)"
+      exit 1
+    fi
+    { echo "$$ $* (since $(date '+%d %b %H:%M'))" > "$LOCK.tmp" && mv -f "$LOCK.tmp" "$LOCK"; } 2>/dev/null \
+      || { say "cannot write the lock file $LOCK (disk full?)"; exit 1; } ;;
 esac
 case "${1:-}" in
   deploy|up) shift; deploy "$@" ;;
